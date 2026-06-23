@@ -4,9 +4,9 @@ using System.Globalization;
 using System.Linq;
 using UnityEngine;
 
-namespace VegvisirRunestones;
+namespace UsefulRunestones;
 
-internal static partial class VegvisirRunestonesRuntime
+internal static partial class UsefulRunestonesRuntime
 {
     private static readonly HashSet<string> InvalidEntryWarnings = new(StringComparer.OrdinalIgnoreCase);
     private static RunestoneGlobalPinsDefinition? _runestoneGlobalPins;
@@ -14,7 +14,7 @@ internal static partial class VegvisirRunestonesRuntime
     private static VegvisirGlobalEffectsLocalizationDefinition? _localization;
     private static string? _configurationSignature;
 
-    internal static void SetConfiguration(VegvisirRunestonesConfiguration configuration, string sourceYaml)
+    internal static void SetConfiguration(UsefulRunestonesConfiguration configuration, string sourceYaml)
     {
         _runestoneGlobalPins = configuration.RunestoneGlobalPins;
         _vegvisirGlobalEffects = configuration.VegvisirGlobalEffects;
@@ -98,6 +98,6 @@ internal static partial class VegvisirRunestonesRuntime
             return;
         }
 
-        VegvisirRunestonesPlugin.VegvisirRunestonesLogger.LogWarning(message);
+        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(message);
     }
 }

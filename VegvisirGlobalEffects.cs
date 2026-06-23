@@ -7,9 +7,9 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using UnityEngine;
 
-namespace VegvisirRunestones;
+namespace UsefulRunestones;
 
-internal static partial class VegvisirRunestonesRuntime
+internal static partial class UsefulRunestonesRuntime
 {
     private const string VegvisirGlobalEffectClearStatusKey = "VRS_ClearStatus";
     private static readonly object VegvisirGlobalEffectsLock = new();
@@ -46,7 +46,7 @@ internal static partial class VegvisirRunestonesRuntime
             vegvisir == null ||
             character is not Player player ||
             player != Player.m_localPlayer ||
-            !VegvisirRunestonesPlugin.IsVegvisirGlobalEffectsEnabled() ||
+            !UsefulRunestonesPlugin.IsVegvisirGlobalEffectsEnabled() ||
             !IsGameDataReady() ||
             !VegvisirCanOpenMap(vegvisir) ||
             !HasVegvisirGlobalEffectsConfiguration())
@@ -67,7 +67,7 @@ internal static partial class VegvisirRunestonesRuntime
     private static void TryApplyVegvisirGlobalEffects(Player player, Vegvisir vegvisir)
     {
         if (player != Player.m_localPlayer ||
-            !VegvisirRunestonesPlugin.IsVegvisirGlobalEffectsEnabled() ||
+            !UsefulRunestonesPlugin.IsVegvisirGlobalEffectsEnabled() ||
             !IsGameDataReady())
         {
             return;
@@ -440,7 +440,7 @@ internal static partial class VegvisirRunestonesRuntime
             }
         }
 
-        VegvisirRunestonesPlugin.VegvisirRunestonesLogger.LogWarning(
+        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(
             $"vegvisirGlobalEffects effectPrefab '{effectPrefabName}' is ignored. effectPrefab must start with vfx_, sfx_, or fx_ (case-insensitive).");
     }
 
@@ -454,7 +454,7 @@ internal static partial class VegvisirRunestonesRuntime
             }
         }
 
-        VegvisirRunestonesPlugin.VegvisirRunestonesLogger.LogWarning(
+        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(
             $"vegvisirGlobalEffects references unknown effect prefab '{effectPrefabName}'.");
     }
 
@@ -682,7 +682,7 @@ internal static partial class VegvisirRunestonesRuntime
 
     private static void QueueVegvisirGlobalEffectCenterMessage(Player player, string message)
     {
-        VegvisirRunestonesPlugin.Instance?.StartCoroutine(ShowVegvisirGlobalEffectCenterMessageAfterDelay(
+        UsefulRunestonesPlugin.Instance?.StartCoroutine(ShowVegvisirGlobalEffectCenterMessageAfterDelay(
             player.GetPlayerID(),
             message));
     }

@@ -9,9 +9,9 @@ using YamlDotNet.Core.Events;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
-namespace VegvisirRunestones;
+namespace UsefulRunestones;
 
-internal sealed class VegvisirRunestonesConfiguration
+internal sealed class UsefulRunestonesConfiguration
 {
     private static readonly IDeserializer Deserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
@@ -28,27 +28,27 @@ internal sealed class VegvisirRunestonesConfiguration
     internal static bool TryParse(
         string yaml,
         string source,
-        out VegvisirRunestonesConfiguration configuration)
+        out UsefulRunestonesConfiguration configuration)
     {
-        configuration = new VegvisirRunestonesConfiguration();
+        configuration = new UsefulRunestonesConfiguration();
         try
         {
             configuration = string.IsNullOrWhiteSpace(yaml)
-                ? new VegvisirRunestonesConfiguration()
-                : Deserializer.Deserialize<VegvisirRunestonesConfiguration>(yaml) ?? new VegvisirRunestonesConfiguration();
+                ? new UsefulRunestonesConfiguration()
+                : Deserializer.Deserialize<UsefulRunestonesConfiguration>(yaml) ?? new UsefulRunestonesConfiguration();
             Normalize(configuration);
-            VegvisirRunestonesPlugin.VegvisirRunestonesLogger.LogInfo($"Loaded VegvisirRunestones YAML from {source}.");
+            UsefulRunestonesPlugin.UsefulRunestonesLogger.LogInfo($"Loaded UsefulRunestones YAML from {source}.");
             return true;
         }
         catch (Exception ex)
         {
-            VegvisirRunestonesPlugin.VegvisirRunestonesLogger.LogError(
-                $"Rejected VegvisirRunestones YAML from {source}. Keeping the previous configuration. {ex.GetType().Name}: {ex.Message}");
+            UsefulRunestonesPlugin.UsefulRunestonesLogger.LogError(
+                $"Rejected UsefulRunestones YAML from {source}. Keeping the previous configuration. {ex.GetType().Name}: {ex.Message}");
             return false;
         }
     }
 
-    private static void Normalize(VegvisirRunestonesConfiguration configuration)
+    private static void Normalize(UsefulRunestonesConfiguration configuration)
     {
         NormalizeRunestoneGlobalPins(configuration.RunestoneGlobalPins);
         NormalizeVegvisirGlobalEffects(configuration.VegvisirGlobalEffects);
@@ -141,7 +141,7 @@ internal sealed class VegvisirRunestonesConfiguration
     internal static string BuildDefaultYaml()
     {
         return """
-# VegvisirRunestones
+# UsefulRunestones
 #
 # runestoneGlobalPins: pinless RuneStones can add map pins for configured locations.
 # Row: locationName, chance, pinName, pinType, sourceBiomes
@@ -152,7 +152,7 @@ internal sealed class VegvisirRunestonesConfiguration
 # pinName defaults to target Location.m_discoverLabel, then child Teleport.m_enterText, then locationName.
 # pinType defaults to Icon3. Options: Icon0, Icon1, Icon2, Icon3, Death, Bed, Icon4, Shout, None, Boss, Player, RandomEvent, Ping, EventArea, Hildir1, Hildir2, Hildir3.
 runestoneGlobalPins:
-  - Vendor_BlackForest, 0.5
+  - Vendor_BlackForest, 0.5, Haldor, Icon3
   - CombatRuin01, 0.5
   - Hildir_camp, 0.5
   - BogWitch_Camp, 0.5

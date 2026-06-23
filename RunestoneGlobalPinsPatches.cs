@@ -1,6 +1,6 @@
 using HarmonyLib;
 
-namespace VegvisirRunestones;
+namespace UsefulRunestones;
 
 [HarmonyPatch(typeof(RuneStone), nameof(RuneStone.Interact))]
 internal static class RuneStoneInteractGlobalPinsPatch
@@ -19,6 +19,6 @@ internal static class RuneStoneInteractGlobalPinsPatch
 
     private static void Postfix(RuneStone __instance, RunestoneInteractionState __state)
     {
-        VegvisirRunestonesRuntime.TryApplyRunestoneGlobalPins(__instance, __state.Hold, __state.OriginalLocationName);
+        UsefulRunestonesRuntime.TryApplyRunestoneGlobalPins(__instance, __state.Hold, __state.OriginalLocationName);
     }
 }

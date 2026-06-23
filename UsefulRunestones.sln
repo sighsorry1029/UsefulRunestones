@@ -1,9 +1,14 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VegvisirRunestones", "VegvisirRunestones.csproj", "{B89A0DCE-224B-4815-9A25-BB6FBE6B15BF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UsefulRunestones", "UsefulRunestones.csproj", "{B89A0DCE-224B-4815-9A25-BB6FBE6B15BF}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{DDE209A3-F2F4-4DF4-8D1B-2971D2189F0C}"
+	ProjectSection(SolutionItems) = preProject
+		README.md = README.md
+	EndProjectSection
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

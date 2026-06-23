@@ -7,21 +7,21 @@ using HarmonyLib;
 using ServerSync;
 using UnityEngine;
 
-namespace VegvisirRunestones;
+namespace UsefulRunestones;
 
 [BepInPlugin(ModGUID, ModName, ModVersion)]
 [BepInDependency("expand_world_data", BepInDependency.DependencyFlags.SoftDependency)]
-public sealed class VegvisirRunestonesPlugin : BaseUnityPlugin
+public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
 {
-    internal const string ModName = "VegvisirRunestones";
+    internal const string ModName = "UsefulRunestones";
     internal const string ModVersion = "1.0.0";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string YamlFileName = $"{ModName}.yml";
     private const float FileReloadDebounceSeconds = 0.25f;
 
-    internal static VegvisirRunestonesPlugin? Instance { get; private set; }
-    internal static readonly ManualLogSource VegvisirRunestonesLogger = BepInEx.Logging.Logger.CreateLogSource(ModName);
+    internal static UsefulRunestonesPlugin? Instance { get; private set; }
+    internal static readonly ManualLogSource UsefulRunestonesLogger = BepInEx.Logging.Logger.CreateLogSource(ModName);
     private static readonly ConfigSync Sync = new(ModGUID)
     {
         DisplayName = ModName,
@@ -65,14 +65,14 @@ public sealed class VegvisirRunestonesPlugin : BaseUnityPlugin
         Sync.SourceOfTruthChanged += HandleSourceOfTruthChanged;
 
         LoadLocalYamlAndPublish("startup");
-        _harmony.PatchAll(typeof(VegvisirRunestonesPlugin).Assembly);
+        _harmony.PatchAll(typeof(UsefulRunestonesPlugin).Assembly);
         InitializeWatcher();
         Config.Save();
     }
 
     private void Update()
     {
-        VegvisirRunestonesRuntime.EnsureRunestoneGlobalPinRpcRegistered();
+        UsefulRunestonesRuntime.EnsureRunestoneGlobalPinRpcRegistered();
         ProcessQueuedYamlReload();
     }
 
@@ -173,8 +173,8 @@ public sealed class VegvisirRunestonesPlugin : BaseUnityPlugin
             return;
         }
 
-        File.WriteAllText(YamlFilePath, VegvisirRunestonesConfiguration.BuildDefaultYaml());
-        VegvisirRunestonesLogger.LogInfo($"Created {YamlFilePath}.");
+        File.WriteAllText(YamlFilePath, UsefulRunestonesConfiguration.BuildDefaultYaml());
+        UsefulRunestonesLogger.LogInfo($"Created {YamlFilePath}.");
     }
 
     private void InitializeWatcher()
@@ -242,7 +242,7 @@ public sealed class VegvisirRunestonesPlugin : BaseUnityPlugin
         }
         catch (Exception ex)
         {
-            VegvisirRunestonesLogger.LogError($"Failed to read {YamlFilePath}. {ex.GetType().Name}: {ex.Message}");
+            UsefulRunestonesLogger.LogError($"Failed to read {YamlFilePath}. {ex.GetType().Name}: {ex.Message}");
             return;
         }
 
@@ -259,12 +259,12 @@ public sealed class VegvisirRunestonesPlugin : BaseUnityPlugin
 
     private static bool ApplyYaml(string yaml, string source)
     {
-        if (!VegvisirRunestonesConfiguration.TryParse(yaml, source, out VegvisirRunestonesConfiguration configuration))
+        if (!UsefulRunestonesConfiguration.TryParse(yaml, source, out UsefulRunestonesConfiguration configuration))
         {
             return false;
         }
 
-        VegvisirRunestonesRuntime.SetConfiguration(configuration, yaml);
+        UsefulRunestonesRuntime.SetConfiguration(configuration, yaml);
         return true;
     }
 }

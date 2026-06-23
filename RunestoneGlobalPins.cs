@@ -7,13 +7,13 @@ using System.Text;
 using HarmonyLib;
 using UnityEngine;
 
-namespace VegvisirRunestones;
+namespace UsefulRunestones;
 
-internal static partial class VegvisirRunestonesRuntime
+internal static partial class UsefulRunestonesRuntime
 {
     private const int RunestoneGlobalPinRpcVersion = 1;
-    private const string RunestoneGlobalPinRequestRpc = "VegvisirRunestones Runestone GlobalPin Request";
-    private const string RunestoneGlobalPinResponseRpc = "VegvisirRunestones Runestone GlobalPin Response";
+    private const string RunestoneGlobalPinRequestRpc = "UsefulRunestones Runestone GlobalPin Request";
+    private const string RunestoneGlobalPinResponseRpc = "UsefulRunestones Runestone GlobalPin Response";
     private static readonly ConditionalWeakTable<RuneStone, RunestoneGlobalPinsRollState> RunestoneGlobalPinsRolls = new();
     private static readonly object RunestoneGlobalPinsLock = new();
     private static readonly System.Random RunestoneGlobalPinsRandom = new();
@@ -61,7 +61,7 @@ internal static partial class VegvisirRunestonesRuntime
             runestone == null ||
             runestone.gameObject == null ||
             HasBossStoneComponent(runestone) ||
-            !VegvisirRunestonesPlugin.IsRunestoneGlobalPinsEnabled())
+            !UsefulRunestonesPlugin.IsRunestoneGlobalPinsEnabled())
         {
             return;
         }
@@ -608,7 +608,7 @@ internal static partial class VegvisirRunestonesRuntime
 
     private static ResolvedRunestoneGlobalPin? ResolveServerRunestoneGlobalPin(Vector3 runestonePosition, string? runestoneLocationName)
     {
-        if (!VegvisirRunestonesPlugin.IsRunestoneGlobalPinsEnabled() ||
+        if (!UsefulRunestonesPlugin.IsRunestoneGlobalPinsEnabled() ||
             !string.IsNullOrWhiteSpace(runestoneLocationName))
         {
             return null;
@@ -791,6 +791,6 @@ internal static partial class VegvisirRunestonesRuntime
             return;
         }
 
-        VegvisirRunestonesPlugin.VegvisirRunestonesLogger.LogWarning(message);
+        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(message);
     }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "VegvisirRunestones",
+  "name": "UsefulRunestones",
   "version_number": "1.0.0",
   "website_url": "https://github.com/sighsorry1029/DropNSpawn",
   "description": "Standalone RuneStone global pins and Vegvisir biome buffs. Pin locations from pinless RuneStones, grant weighted Vegvisir rewards, sync YAML from servers, and support custom biomes through Expand World Data.",
