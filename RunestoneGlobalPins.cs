@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
-using HarmonyLib;
 using UnityEngine;
 
 namespace UsefulRunestones;
@@ -14,23 +14,27 @@ internal static partial class UsefulRunestonesRuntime
     private const int RunestoneGlobalPinRpcVersion = 1;
     private const string RunestoneGlobalPinRequestRpc = "UsefulRunestones Runestone GlobalPin Request";
     private const string RunestoneGlobalPinResponseRpc = "UsefulRunestones Runestone GlobalPin Response";
+    private const float RunestoneGlobalPinRpcInteractionDistance = 10f;
+    private const double RunestoneGlobalPinRpcRequestIntervalSeconds = 1d;
+    private const float RunestoneGlobalPinServerRollCellSize = 16f;
     private static readonly ConditionalWeakTable<RuneStone, RunestoneGlobalPinsRollState> RunestoneGlobalPinsRolls = new();
+    private static readonly ConditionalWeakTable<ZNetPeer, RunestoneGlobalPinRequestState> RunestoneGlobalPinRequestStates = new();
     private static readonly object RunestoneGlobalPinsLock = new();
     private static readonly System.Random RunestoneGlobalPinsRandom = new();
-    private static readonly Dictionary<string, ResolvedRunestoneGlobalPin?> RunestoneGlobalPinServerRolls =
-        new(StringComparer.Ordinal);
+    private static readonly byte[] RunestoneGlobalPinServerRollSecret = CreateRunestoneGlobalPinServerRollSecret();
     private static readonly Dictionary<string, string> RunestoneGlobalPinDefaultPinNames = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> RunestoneGlobalPinWarningLogs = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly AccessTools.FieldRef<ZRoutedRpc, long> RunestoneGlobalPinRoutedRpcIdRef =
-        AccessTools.FieldRefAccess<ZRoutedRpc, long>("m_id");
     private static RunestoneGlobalPinLocationIndex? RunestoneGlobalPinLocationIndexCache;
     private static ZRoutedRpc? RunestoneGlobalPinRegisteredRpcInstance;
-    private static readonly FieldInfo? MinimapPinsField = AccessTools.Field(typeof(Minimap), "m_pins");
 
     private sealed class RunestoneGlobalPinsRollState
     {
-        public string RollKey { get; set; } = "";
+        public string DefinitionKey { get; set; } = "";
         public ResolvedRunestoneGlobalPin? Pin { get; set; }
+    }
+
+    private sealed class RunestoneGlobalPinRequestState
+    {
+        public long LastAcceptedTimestamp { get; set; }
     }
 
     private sealed class RunestoneGlobalPinCandidate
@@ -59,8 +63,7 @@ internal static partial class UsefulRunestonesRuntime
     {
         if (hold ||
             runestone == null ||
-            runestone.gameObject == null ||
-            HasBossStoneComponent(runestone) ||
+            runestone.TryGetComponent(out BossStone _) ||
             !UsefulRunestonesPlugin.IsRunestoneGlobalPinsEnabled())
         {
             return;
@@ -76,23 +79,19 @@ internal static partial class UsefulRunestonesRuntime
             return;
         }
 
-        RunestoneGlobalPinsDefinition? definition = GetEffectiveRunestoneGlobalPinsDefinition();
+        RunestoneGlobalPinsDefinition? definition = _configuration.RunestoneGlobalPins;
         if (definition?.TargetLocations == null || definition.TargetLocations.Count == 0)
         {
             return;
         }
 
-        ResolvedRunestoneGlobalPin? pin = GetOrRollRunestoneGlobalPin(runestone, definition, originalLocationName);
+        ResolvedRunestoneGlobalPin? pin = GetOrRollRunestoneGlobalPin(runestone, definition);
         if (pin != null)
         {
-            TryAddRunestoneGlobalPin(pin);
+            AddOrShowRunestoneGlobalPin(pin);
         }
     }
 
-    private static bool HasBossStoneComponent(RuneStone runestone)
-    {
-        return runestone.TryGetComponent(out BossStone _);
-    }
     internal static void EnsureRunestoneGlobalPinRpcRegistered()
     {
         ZRoutedRpc? rpc = ZRoutedRpc.instance;
@@ -115,30 +114,21 @@ internal static partial class UsefulRunestonesRuntime
     {
         lock (RunestoneGlobalPinsLock)
         {
-            RunestoneGlobalPinServerRolls.Clear();
+            RunestoneGlobalPinDefaultPinNames.Clear();
+            RunestoneGlobalPinLocationIndexCache = null;
         }
-
-        RunestoneGlobalPinLocationIndexCache = null;
-    }
-
-    private static RunestoneGlobalPinsDefinition? GetEffectiveRunestoneGlobalPinsDefinition()
-    {
-        return HasRunestoneGlobalPinsOverride(_runestoneGlobalPins)
-            ? _runestoneGlobalPins
-            : null;
     }
 
     private static ResolvedRunestoneGlobalPin? GetOrRollRunestoneGlobalPin(
         RuneStone runestone,
-        RunestoneGlobalPinsDefinition definition,
-        string? originalLocationName)
+        RunestoneGlobalPinsDefinition definition)
     {
         if (ShouldWaitForRunestoneGlobalPinSourceBiomeResolution(definition))
         {
             return null;
         }
 
-        string rollKey = CreateRunestoneGlobalPinsRollKey(runestone, definition, originalLocationName);
+        string definitionKey = CreateRunestoneGlobalPinsDefinitionKey(definition);
         lock (RunestoneGlobalPinsLock)
         {
             if (!RunestoneGlobalPinsRolls.TryGetValue(runestone, out RunestoneGlobalPinsRollState state))
@@ -147,51 +137,37 @@ internal static partial class UsefulRunestonesRuntime
                 RunestoneGlobalPinsRolls.Add(runestone, state);
             }
 
-            if (state.RollKey == rollKey)
+            if (state.DefinitionKey == definitionKey)
             {
                 return state.Pin;
             }
 
-            state.RollKey = rollKey;
-            state.Pin = RollRunestoneGlobalPin(runestone, definition);
+            state.DefinitionKey = definitionKey;
+            state.Pin = RollRunestoneGlobalPin(runestone.transform.position, definition);
             return state.Pin;
         }
     }
 
-    private static ResolvedRunestoneGlobalPin? GetOrRollServerRunestoneGlobalPin(
+    private static ResolvedRunestoneGlobalPin? RollServerRunestoneGlobalPin(
         Vector3 runestonePosition,
-        RunestoneGlobalPinsDefinition definition,
-        string? runestoneLocationName)
+        RunestoneGlobalPinsDefinition definition)
     {
         if (ShouldWaitForRunestoneGlobalPinSourceBiomeResolution(definition))
         {
             return null;
         }
 
-        string rollKey = CreateRunestoneGlobalPinsServerRollKey(runestonePosition, definition, runestoneLocationName);
+        double selectionRoll = CreateRunestoneGlobalPinServerSelectionRoll(runestonePosition, definition);
         lock (RunestoneGlobalPinsLock)
         {
-            if (RunestoneGlobalPinServerRolls.TryGetValue(rollKey, out ResolvedRunestoneGlobalPin? cachedPin))
-            {
-                return cachedPin;
-            }
-
-            ResolvedRunestoneGlobalPin? pin = RollRunestoneGlobalPin(runestonePosition, definition);
-            RunestoneGlobalPinServerRolls[rollKey] = pin;
-            return pin;
+            return RollRunestoneGlobalPin(runestonePosition, definition, selectionRoll);
         }
     }
 
     private static ResolvedRunestoneGlobalPin? RollRunestoneGlobalPin(
-        RuneStone runestone,
-        RunestoneGlobalPinsDefinition definition)
-    {
-        return RollRunestoneGlobalPin(runestone.transform.position, definition);
-    }
-
-    private static ResolvedRunestoneGlobalPin? RollRunestoneGlobalPin(
         Vector3 runestonePosition,
-        RunestoneGlobalPinsDefinition definition)
+        RunestoneGlobalPinsDefinition definition,
+        double? selectionRoll = null)
     {
         if (definition.TargetLocations == null || ZoneSystem.instance == null)
         {
@@ -202,7 +178,7 @@ internal static partial class UsefulRunestonesRuntime
         Heightmap.Biome runestoneBiome = GetRunestoneGlobalPinBiome(runestonePosition);
         foreach (RunestoneGlobalPinTargetDefinition target in definition.TargetLocations)
         {
-            float chance = Mathf.Clamp01(target.Chance ?? 0f);
+            float chance = target.Chance ?? 0f;
             if (target.LocationName.Length == 0 || chance <= 0f)
             {
                 continue;
@@ -219,21 +195,20 @@ internal static partial class UsefulRunestonesRuntime
                 continue;
             }
 
-            ResolvedRunestoneGlobalPin? pin = CreateResolvedRunestoneGlobalPin(target, locationInstance);
-            if (pin != null)
+            ResolvedRunestoneGlobalPin pin = CreateResolvedRunestoneGlobalPin(target, locationInstance);
+            candidates.Add(new RunestoneGlobalPinCandidate
             {
-                candidates.Add(new RunestoneGlobalPinCandidate
-                {
-                    Chance = chance,
-                    Pin = pin
-                });
-            }
+                Chance = chance,
+                Pin = pin
+            });
         }
 
-        return SelectRunestoneGlobalPinCandidate(candidates);
+        return SelectRunestoneGlobalPinCandidate(candidates, selectionRoll);
     }
 
-    private static ResolvedRunestoneGlobalPin? SelectRunestoneGlobalPinCandidate(List<RunestoneGlobalPinCandidate> candidates)
+    private static ResolvedRunestoneGlobalPin? SelectRunestoneGlobalPinCandidate(
+        List<RunestoneGlobalPinCandidate> candidates,
+        double? selectionRoll)
     {
         float totalChance = 0f;
         foreach (RunestoneGlobalPinCandidate candidate in candidates)
@@ -248,13 +223,13 @@ internal static partial class UsefulRunestonesRuntime
 
         if (totalChance > 1f)
         {
-            WarnRunestoneGlobalPin(
+            WarnOnce(
                 $"globalpin|chance-total-over-1|{totalChance.ToString("R", CultureInfo.InvariantCulture)}",
                 $"Runestone global pin chance values add up to {totalChance.ToString("0.###", CultureInfo.InvariantCulture)} after filtering. Normalizing them, so exactly one candidate can be selected.");
         }
 
         float rollRange = Math.Max(1f, totalChance);
-        double roll = RunestoneGlobalPinsRandom.NextDouble() * rollRange;
+        double roll = (selectionRoll ?? RunestoneGlobalPinsRandom.NextDouble()) * rollRange;
         float cursor = 0f;
         foreach (RunestoneGlobalPinCandidate candidate in candidates)
         {
@@ -268,13 +243,21 @@ internal static partial class UsefulRunestonesRuntime
         return null;
     }
 
-    private static ResolvedRunestoneGlobalPin? CreateResolvedRunestoneGlobalPin(
+    private static ResolvedRunestoneGlobalPin CreateResolvedRunestoneGlobalPin(
         RunestoneGlobalPinTargetDefinition target,
         ZoneSystem.LocationInstance locationInstance)
     {
-        string pinName = !string.IsNullOrWhiteSpace(target.PinName)
-            ? target.PinName!.Trim()
-            : GetRunestoneGlobalPinDefaultPinName(target.LocationName);
+        string pinName;
+        if (!string.IsNullOrWhiteSpace(target.PinName))
+        {
+            pinName = target.PinName!.Trim();
+        }
+        else
+        {
+            string configuredPinName = GetRunestoneGlobalPinConfiguredDefaultName(target.LocationName);
+            pinName = configuredPinName.Length > 0 ? configuredPinName : target.LocationName;
+        }
+
         Minimap.PinType pinType = ParseRunestoneGlobalPinType(target.PinType, target.LocationName);
 
         return new ResolvedRunestoneGlobalPin
@@ -286,26 +269,9 @@ internal static partial class UsefulRunestonesRuntime
         };
     }
 
-    private static bool TryAddRunestoneGlobalPin(ResolvedRunestoneGlobalPin pin)
+    private static void AddOrShowRunestoneGlobalPin(ResolvedRunestoneGlobalPin pin)
     {
-        if (Minimap.instance == null || Player.m_localPlayer == null)
-        {
-            return false;
-        }
-
-        Minimap.PinType pinType = pin.PinType;
-
-        if (HasSimilarRunestoneGlobalPin(pin.Position, pinType, pin.PinName, save: true))
-        {
-            Player.m_localPlayer.Message(MessageHud.MessageType.Center, "$msg_pin_exist");
-            Minimap.instance.ShowPointOnMap(pin.Position);
-            return false;
-        }
-
-        Minimap.PinData pinData = Minimap.instance.AddPin(pin.Position, pinType, pin.PinName, save: true, isChecked: false, 0L);
-        Player.m_localPlayer.Message(MessageHud.MessageType.TopLeft, "$msg_pin_added: " + pin.PinName, 0, pinData.m_icon);
-        Minimap.instance.ShowPointOnMap(pin.Position);
-        return true;
+        Minimap.instance?.DiscoverLocation(pin.Position, pin.PinType, pin.PinName, showMap: true);
     }
 
     private static bool TryFindClosestRunestoneGlobalPinLocation(
@@ -420,7 +386,7 @@ internal static partial class UsefulRunestonesRuntime
             return biomeMask;
         }
 
-        WarnRunestoneGlobalPin(
+        WarnOnce(
             $"globalpin|invalid-source-biome|{target.LocationName}|{string.Join(",", target.SourceBiomes)}",
             $"Runestone global pin target '{target.LocationName}' has invalid sourceBiomes value. Matching-biome RuneStones can still target it.");
         return Heightmap.Biome.None;
@@ -435,8 +401,7 @@ internal static partial class UsefulRunestonesRuntime
 
         foreach (RunestoneGlobalPinTargetDefinition target in definition.TargetLocations)
         {
-            Heightmap.Biome? resolvedBiomeMask = BiomeResolutionSupport.ResolveBiomeMaskOrNull(target.SourceBiomes);
-            if (BiomeResolutionSupport.ShouldWaitForExpandWorldDataBiomeResolution(target.SourceBiomes, resolvedBiomeMask))
+            if (BiomeResolutionSupport.ShouldWaitForExpandWorldDataBiomeResolution(target.SourceBiomes))
             {
                 return true;
             }
@@ -466,12 +431,6 @@ internal static partial class UsefulRunestonesRuntime
         return WorldGenerator.instance != null
             ? WorldGenerator.instance.GetBiome(position)
             : Heightmap.FindBiome(position);
-    }
-
-    private static string GetRunestoneGlobalPinDefaultPinName(string locationName)
-    {
-        string configuredName = GetRunestoneGlobalPinConfiguredDefaultName(locationName);
-        return configuredName.Length > 0 ? configuredName : locationName;
     }
 
     private static string GetRunestoneGlobalPinConfiguredDefaultName(string locationName)
@@ -539,37 +498,16 @@ internal static partial class UsefulRunestonesRuntime
     private static Minimap.PinType ParseRunestoneGlobalPinType(string? rawPinType, string locationName)
     {
         string pinTypeName = string.IsNullOrWhiteSpace(rawPinType) ? Minimap.PinType.Icon3.ToString() : rawPinType!.Trim();
-        if (Enum.TryParse(pinTypeName, ignoreCase: true, out Minimap.PinType pinType))
+        if (Enum.TryParse(pinTypeName, ignoreCase: true, out Minimap.PinType pinType) &&
+            Enum.IsDefined(typeof(Minimap.PinType), pinType))
         {
             return pinType;
         }
 
-        WarnRunestoneGlobalPin(
+        WarnOnce(
             $"globalpin|invalid-pintype|{locationName}|{pinTypeName}",
             $"Runestone global pin target '{locationName}' has invalid pinType '{pinTypeName}'. Using Icon3.");
         return Minimap.PinType.Icon3;
-    }
-
-    private static bool HasSimilarRunestoneGlobalPin(Vector3 position, Minimap.PinType pinType, string pinName, bool save)
-    {
-        if (Minimap.instance == null ||
-            MinimapPinsField?.GetValue(Minimap.instance) is not List<Minimap.PinData> pins)
-        {
-            return false;
-        }
-
-        foreach (Minimap.PinData pin in pins)
-        {
-            if (pin.m_type == pinType &&
-                pin.m_save == save &&
-                string.Equals(pin.m_name, pinName, StringComparison.Ordinal) &&
-                Utils.DistanceXZ(pin.m_pos, position) < 1f)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static bool TryRequestServerResolvedRunestoneGlobalPin(RuneStone runestone, string? runestoneLocationName)
@@ -584,9 +522,14 @@ internal static partial class UsefulRunestonesRuntime
 
         ZPackage package = new();
         package.Write(RunestoneGlobalPinRpcVersion);
-        WriteRunestoneGlobalPinVector3(package, runestone.transform.position);
+        package.Write(runestone.transform.position);
         package.Write(runestoneLocationName ?? runestone.m_locationName ?? "");
-        ZRoutedRpc.instance.InvokeRoutedRPC(0L, RunestoneGlobalPinRequestRpc, package);
+        long serverPeerId = ZRoutedRpc.instance.GetServerPeerID();
+        if (serverPeerId != 0L)
+        {
+            ZRoutedRpc.instance.InvokeRoutedRPC(serverPeerId, RunestoneGlobalPinRequestRpc, package);
+        }
+
         return true;
     }
 
@@ -600,27 +543,61 @@ internal static partial class UsefulRunestonesRuntime
             return;
         }
 
-        ResolvedRunestoneGlobalPin? pin = ResolveServerRunestoneGlobalPin(runestonePosition, runestoneLocationName);
+        ResolvedRunestoneGlobalPin? pin = ResolveServerRunestoneGlobalPin(sender, runestonePosition, runestoneLocationName);
         ZPackage response = new();
         WriteRunestoneGlobalPinResponse(response, pin);
         ZRoutedRpc.instance.InvokeRoutedRPC(sender, RunestoneGlobalPinResponseRpc, response);
     }
 
-    private static ResolvedRunestoneGlobalPin? ResolveServerRunestoneGlobalPin(Vector3 runestonePosition, string? runestoneLocationName)
+    private static ResolvedRunestoneGlobalPin? ResolveServerRunestoneGlobalPin(
+        long sender,
+        Vector3 runestonePosition,
+        string? runestoneLocationName)
     {
         if (!UsefulRunestonesPlugin.IsRunestoneGlobalPinsEnabled() ||
-            !string.IsNullOrWhiteSpace(runestoneLocationName))
+            !IsValidServerRunestoneGlobalPinRequest(sender, runestonePosition, runestoneLocationName))
         {
             return null;
         }
 
-        RunestoneGlobalPinsDefinition? definition = GetEffectiveRunestoneGlobalPinsDefinition();
+        RunestoneGlobalPinsDefinition? definition = _configuration.RunestoneGlobalPins;
         if (definition?.TargetLocations == null || definition.TargetLocations.Count == 0)
         {
             return null;
         }
 
-        return GetOrRollServerRunestoneGlobalPin(runestonePosition, definition, runestoneLocationName);
+        return RollServerRunestoneGlobalPin(runestonePosition, definition);
+    }
+
+    private static bool IsValidServerRunestoneGlobalPinRequest(
+        long sender,
+        Vector3 runestonePosition,
+        string? runestoneLocationName)
+    {
+        ZNetPeer? peer = ZRoutedRpc.instance?.GetPeer(sender);
+        if (peer == null ||
+            !peer.IsReady() ||
+            !IsFiniteRunestoneGlobalPinVector3(peer.GetRefPos()) ||
+            Vector3.Distance(peer.GetRefPos(), runestonePosition) > RunestoneGlobalPinRpcInteractionDistance ||
+            !string.IsNullOrWhiteSpace(runestoneLocationName))
+        {
+            return false;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        lock (RunestoneGlobalPinsLock)
+        {
+            RunestoneGlobalPinRequestState state = RunestoneGlobalPinRequestStates.GetOrCreateValue(peer);
+            if (state.LastAcceptedTimestamp != 0 &&
+                (now - state.LastAcceptedTimestamp) / (double)Stopwatch.Frequency <
+                RunestoneGlobalPinRpcRequestIntervalSeconds)
+            {
+                return false;
+            }
+
+            state.LastAcceptedTimestamp = now;
+            return true;
+        }
     }
 
     private static bool TryReadRunestoneGlobalPinRequest(
@@ -638,13 +615,13 @@ internal static partial class UsefulRunestonesRuntime
                 return false;
             }
 
-            runestonePosition = ReadRunestoneGlobalPinVector3(package);
+            runestonePosition = package.ReadVector3();
             runestoneLocationName = package.ReadString();
-            return true;
+            return IsFiniteRunestoneGlobalPinVector3(runestonePosition);
         }
         catch (Exception ex)
         {
-            WarnRunestoneGlobalPin(
+            WarnOnce(
                 "globalpin|rpc-request-invalid",
                 $"Received invalid runestone global pin request RPC. Ignoring it. {ex.GetType().Name}: {ex.Message}");
             return false;
@@ -663,35 +640,31 @@ internal static partial class UsefulRunestonesRuntime
         package.Write(pin.LocationName ?? "");
         package.Write(pin.PinName ?? "");
         package.Write((int)pin.PinType);
-        WriteRunestoneGlobalPinVector3(package, pin.Position);
+        package.Write(pin.Position);
     }
 
     private static void OnRunestoneGlobalPinResponseRpc(long sender, ZPackage package)
     {
-        if (!IsRunestoneGlobalPinServerRoutedSender(sender) ||
+        if (ZNet.instance == null ||
+            ZNet.instance.IsServer() ||
+            Minimap.instance == null ||
+            Player.m_localPlayer == null ||
+            !UsefulRunestonesPlugin.IsRunestoneGlobalPinsEnabled() ||
+            _configuration.RunestoneGlobalPins?.TargetLocations is not { Count: > 0 } ||
+            !IsRunestoneGlobalPinServerRoutedSender(sender) ||
             !TryReadRunestoneGlobalPinResponse(package, out ResolvedRunestoneGlobalPin? pin) ||
             pin == null)
         {
             return;
         }
 
-        TryAddRunestoneGlobalPin(pin);
+        AddOrShowRunestoneGlobalPin(pin);
     }
 
     private static bool IsRunestoneGlobalPinServerRoutedSender(long sender)
     {
-        if (ZRoutedRpc.instance == null || ZNet.instance == null)
-        {
-            return false;
-        }
-
-        if (ZNet.instance.IsServer())
-        {
-            return RunestoneGlobalPinRoutedRpcIdRef(ZRoutedRpc.instance) == sender;
-        }
-
-        ZNetPeer? serverPeer = ZNet.instance.GetServerPeer();
-        return serverPeer != null && serverPeer.m_uid == sender;
+        return ZRoutedRpc.instance != null &&
+               sender == ZRoutedRpc.instance.GetServerPeerID();
     }
 
     private static bool TryReadRunestoneGlobalPinResponse(ZPackage package, out ResolvedRunestoneGlobalPin? pin)
@@ -705,72 +678,48 @@ internal static partial class UsefulRunestonesRuntime
                 return true;
             }
 
+            string locationName = package.ReadString();
+            string pinName = package.ReadString();
+            Minimap.PinType pinType = (Minimap.PinType)package.ReadInt();
+            Vector3 position = package.ReadVector3();
+            if (!Enum.IsDefined(typeof(Minimap.PinType), pinType) ||
+                !IsFiniteRunestoneGlobalPinVector3(position))
+            {
+                return false;
+            }
+
             pin = new ResolvedRunestoneGlobalPin
             {
-                LocationName = package.ReadString(),
-                PinName = package.ReadString(),
-                PinType = (Minimap.PinType)package.ReadInt(),
-                Position = ReadRunestoneGlobalPinVector3(package)
+                LocationName = locationName,
+                PinName = pinName,
+                PinType = pinType,
+                Position = position
             };
             return true;
         }
         catch (Exception ex)
         {
-            WarnRunestoneGlobalPin(
+            WarnOnce(
                 "globalpin|rpc-response-invalid",
                 $"Received invalid runestone global pin response RPC. Ignoring it. {ex.GetType().Name}: {ex.Message}");
             return false;
         }
     }
 
-    private static void WriteRunestoneGlobalPinVector3(ZPackage package, Vector3 value)
+    private static bool IsFiniteRunestoneGlobalPinVector3(Vector3 value)
     {
-        package.Write(value.x);
-        package.Write(value.y);
-        package.Write(value.z);
+        return !float.IsNaN(value.x) &&
+               !float.IsInfinity(value.x) &&
+               !float.IsNaN(value.y) &&
+               !float.IsInfinity(value.y) &&
+               !float.IsNaN(value.z) &&
+               !float.IsInfinity(value.z);
     }
 
-    private static Vector3 ReadRunestoneGlobalPinVector3(ZPackage package)
-    {
-        return new Vector3(package.ReadSingle(), package.ReadSingle(), package.ReadSingle());
-    }
-
-    private static string CreateRunestoneGlobalPinsRollKey(
-        RuneStone runestone,
-        RunestoneGlobalPinsDefinition definition,
-        string? originalLocationName)
-    {
-        StringBuilder builder = new();
-        builder.Append(runestone.GetInstanceID().ToString(CultureInfo.InvariantCulture)).Append('\n');
-        Vector3 position = runestone.transform.position;
-        builder.Append(position.x.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-            .Append(position.y.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-            .Append(position.z.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
-        builder.Append(originalLocationName ?? runestone.m_locationName ?? "").Append('\n');
-        AppendRunestoneGlobalPinsDefinitionRollKey(builder, definition);
-
-        return builder.ToString();
-    }
-
-    private static string CreateRunestoneGlobalPinsServerRollKey(
-        Vector3 runestonePosition,
-        RunestoneGlobalPinsDefinition definition,
-        string? runestoneLocationName)
-    {
-        StringBuilder builder = new();
-        builder.Append(runestonePosition.x.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-            .Append(runestonePosition.y.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-            .Append(runestonePosition.z.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
-        builder.Append(runestoneLocationName ?? "").Append('\n');
-        AppendRunestoneGlobalPinsDefinitionRollKey(builder, definition);
-
-        return builder.ToString();
-    }
-
-    private static void AppendRunestoneGlobalPinsDefinitionRollKey(
-        StringBuilder builder,
+    private static string CreateRunestoneGlobalPinsDefinitionKey(
         RunestoneGlobalPinsDefinition definition)
     {
+        StringBuilder builder = new();
         if (definition.TargetLocations != null)
         {
             foreach (RunestoneGlobalPinTargetDefinition target in definition.TargetLocations)
@@ -782,15 +731,42 @@ internal static partial class UsefulRunestonesRuntime
                     .Append(target.PinType ?? "").Append('\n');
             }
         }
+
+        return builder.ToString();
     }
 
-    private static void WarnRunestoneGlobalPin(string warningKey, string message)
+    private static double CreateRunestoneGlobalPinServerSelectionRoll(
+        Vector3 runestonePosition,
+        RunestoneGlobalPinsDefinition definition)
     {
-        if (!RunestoneGlobalPinWarningLogs.Add(warningKey))
+        string input = string.Concat(
+            Mathf.FloorToInt(runestonePosition.x / RunestoneGlobalPinServerRollCellSize)
+                .ToString(CultureInfo.InvariantCulture),
+            "|",
+            Mathf.FloorToInt(runestonePosition.z / RunestoneGlobalPinServerRollCellSize)
+                .ToString(CultureInfo.InvariantCulture),
+            "\n",
+            CreateRunestoneGlobalPinsDefinitionKey(definition));
+        byte[] bytes = Encoding.UTF8.GetBytes(input);
+        byte[] hash;
+        using (HMACSHA256 hmac = new(RunestoneGlobalPinServerRollSecret))
         {
-            return;
+            hash = hmac.ComputeHash(bytes);
         }
 
-        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(message);
+        ulong value = BitConverter.ToUInt64(hash, 0) >> 11;
+        return value / (double)(1UL << 53);
     }
+
+    private static byte[] CreateRunestoneGlobalPinServerRollSecret()
+    {
+        byte[] secret = new byte[32];
+        using (RandomNumberGenerator random = RandomNumberGenerator.Create())
+        {
+            random.GetBytes(secret);
+        }
+
+        return secret;
+    }
+
 }

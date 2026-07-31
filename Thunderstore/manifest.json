@@ -1,8 +1,8 @@
 {
   "name": "UsefulRunestones",
-  "version_number": "1.0.0",
-  "website_url": "https://github.com/sighsorry1029/DropNSpawn",
-  "description": "Exploration rewards for RuneStones and Vegvisirs: reveal weighted global map pins from pinless RuneStones, grant biome-based Vegvisir buffs with cooldowns, sync YAML from servers, and support custom biomes via Expand World Data.",
+  "version_number": "1.0.1",
+  "website_url": "https://discord.gg/jkcJCq2sK5",
+  "description": "Exploration rewards for RuneStones and Vegvisirs: reveal weighted global map pins from pinless RuneStones, grant biome-based Vegvisir buffs with cooldowns.",
   "dependencies": [
     "denikson-BepInExPack_Valheim-5.4.2333"
   ]

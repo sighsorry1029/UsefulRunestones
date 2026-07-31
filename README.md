@@ -2,7 +2,12 @@
 
 UsefulRunestones turns Valheim's RuneStones and Vegvisirs into configurable exploration rewards.
 
-It was split from DropNSpawn so map discovery and Vegvisir buffs can be managed without also owning creature drops, object loot, spawners, world spawning, or boss rules.
+![](https://i.ibb.co/KzVJTL5V/runestonefind.gif) <br>
+Runestones have a chance to pin configured locations just like vegvisirs!
+
+![](https://i.ibb.co/C34GdzgT/vegvisirbuff.gif) <br>
+Vegvisirs can give players shorttime buff according to biome. <br>
+So vegvisir is still a little useful even though you already know boss locations. <br>
 
 ## Highlights
 
@@ -129,5 +134,4 @@ UsefulRunestones is designed to sit beside the other standalone mods:
 If another mod owns the same RuneStone or Vegvisir interaction, disable the overlapping UsefulRunestones feature in the BepInEx config.
 
 ## GitHub
-
-https://github.com/sighsorry1029/DropNSpawn
+https://github.com/sighsorry1029/UsefulRunestones

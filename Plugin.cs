@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -14,7 +15,7 @@ namespace UsefulRunestones;
 public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
 {
     internal const string ModName = "UsefulRunestones";
-    internal const string ModVersion = "1.0.0";
+    internal const string ModVersion = "1.0.1";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string YamlFileName = $"{ModName}.yml";
@@ -33,6 +34,7 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
     private CustomSyncedValue<string> _syncedYaml = null!;
     private FileSystemWatcher? _watcher;
     private float _reloadDueAt = -1f;
+    private int _yamlReloadQueued;
     private ConfigEntry<Toggle> _lockConfiguration = null!;
     private ConfigEntry<Toggle> _enableRunestoneGlobalPins = null!;
     private ConfigEntry<Toggle> _enableVegvisirGlobalEffects = null!;
@@ -43,22 +45,22 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
         Off = 0
     }
 
-    internal static string ConfigDirectoryPath => Paths.ConfigPath;
-    internal static string YamlFilePath => Path.Combine(ConfigDirectoryPath, YamlFileName);
-    internal static bool IsSourceOfTruth => Sync.IsSourceOfTruth;
+    private static string ConfigDirectoryPath => Paths.ConfigPath;
+    private static string YamlFilePath => Path.Combine(ConfigDirectoryPath, YamlFileName);
+    private static bool IsSourceOfTruth => Sync.IsSourceOfTruth;
 
     internal static bool IsRunestoneGlobalPinsEnabled() =>
-        Instance?._enableRunestoneGlobalPins.Value != Toggle.Off;
+        Instance?._enableRunestoneGlobalPins?.Value == Toggle.On;
 
     internal static bool IsVegvisirGlobalEffectsEnabled() =>
-        Instance?._enableVegvisirGlobalEffects.Value != Toggle.Off;
+        Instance?._enableVegvisirGlobalEffects?.Value == Toggle.On;
 
     private void Awake()
     {
-        Instance = this;
         Directory.CreateDirectory(ConfigDirectoryPath);
         EnsureDefaultYamlExists();
         BindConfiguration();
+        Instance = this;
 
         _syncedYaml = new CustomSyncedValue<string>(Sync, "configuration-yaml", "", priority: 50);
         _syncedYaml.ValueChanged += HandleSyncedYamlChanged;
@@ -83,7 +85,11 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
             Instance = null;
         }
 
-        _syncedYaml.ValueChanged -= HandleSyncedYamlChanged;
+        if (_syncedYaml != null)
+        {
+            _syncedYaml.ValueChanged -= HandleSyncedYamlChanged;
+        }
+
         Sync.SourceOfTruthChanged -= HandleSourceOfTruthChanged;
         _watcher?.Dispose();
         _watcher = null;
@@ -97,26 +103,23 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
         Config.SaveOnConfigSet = false;
         try
         {
-            _lockConfiguration = BindConfigEntry(
+            _lockConfiguration = BindOrderedSyncedConfigEntry(
                 "1 - General",
                 "Lock Configuration",
                 Toggle.On,
                 "If on, synced configuration can be changed by server admins only.",
-                synchronizedSetting: true,
                 configManagerOrder: 300);
-            _enableRunestoneGlobalPins = BindConfigEntry(
+            _enableRunestoneGlobalPins = BindOrderedSyncedConfigEntry(
                 "1 - General",
                 "Enable Runestone Global Pins",
                 Toggle.On,
-                $"If on, pinless RuneStones can reveal one saved map pin from {YamlFileName} runestoneGlobalPins rows. The selected target rolls once per loaded RuneStone instance, and zone unload/reload can roll again.",
-                synchronizedSetting: true,
+                $"If on, pinless RuneStones can reveal one saved map pin from {YamlFileName} runestoneGlobalPins rows. Local selections are stable per loaded RuneStone; server-resolved selections are stable per RuneStone position for the server session.",
                 configManagerOrder: 200);
-            _enableVegvisirGlobalEffects = BindConfigEntry(
+            _enableVegvisirGlobalEffects = BindOrderedSyncedConfigEntry(
                 "1 - General",
                 "Enable Vegvisir Global Effects",
                 Toggle.On,
                 $"If on, Vegvisirs can grant weighted status effects from {YamlFileName} vegvisirGlobalEffects rows when a Vegvisir interaction succeeds. The selected effect, optional shared visual effect, and per-player cooldowns live on the loaded Vegvisir instance and reset when it unloads.",
-                synchronizedSetting: true,
                 configManagerOrder: 100);
 
             _ = Sync.AddLockingConfigEntry(_lockConfiguration);
@@ -127,38 +130,27 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
         }
     }
 
-    internal ConfigEntry<T> BindConfigEntry<T>(
+    private ConfigEntry<T> BindOrderedSyncedConfigEntry<T>(
         string group,
         string name,
         T value,
         string description,
-        bool synchronizedSetting = true,
-        int? configManagerOrder = null)
+        int configManagerOrder)
     {
         ConfigDescription extendedDescription = new(
-            description + (synchronizedSetting ? " [Synced with Server]" : " [Not Synced with Server]"),
+            description + " [Synced with Server]",
             null,
-            BuildConfigDescriptionTags(configManagerOrder));
+            new object[]
+            {
+                new ConfigurationManagerAttributes
+                {
+                    Order = configManagerOrder
+                }
+            });
         ConfigEntry<T> configEntry = Config.Bind(group, name, value, extendedDescription);
         SyncedConfigEntry<T> syncedConfigEntry = Sync.AddConfigEntry(configEntry);
-        syncedConfigEntry.SynchronizedConfig = synchronizedSetting;
+        syncedConfigEntry.SynchronizedConfig = true;
         return configEntry;
-    }
-
-    private static object[] BuildConfigDescriptionTags(int? configManagerOrder)
-    {
-        if (!configManagerOrder.HasValue)
-        {
-            return Array.Empty<object>();
-        }
-
-        return new object[]
-        {
-            new ConfigurationManagerAttributes
-            {
-                Order = configManagerOrder.Value
-            }
-        };
     }
 
     private sealed class ConfigurationManagerAttributes
@@ -192,17 +184,34 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
 
     private void QueueYamlReload(object sender, FileSystemEventArgs args)
     {
-        if (!IsSourceOfTruth)
-        {
-            return;
-        }
-
-        _reloadDueAt = Time.realtimeSinceStartup + FileReloadDebounceSeconds;
+        Interlocked.Exchange(ref _yamlReloadQueued, 1);
     }
 
     private void ProcessQueuedYamlReload()
     {
-        if (_reloadDueAt < 0f || Time.realtimeSinceStartup < _reloadDueAt)
+        if (Interlocked.Exchange(ref _yamlReloadQueued, 0) == 1)
+        {
+            if (!IsSourceOfTruth)
+            {
+                _reloadDueAt = -1f;
+                return;
+            }
+
+            _reloadDueAt = Time.realtimeSinceStartup + FileReloadDebounceSeconds;
+        }
+
+        if (_reloadDueAt < 0f)
+        {
+            return;
+        }
+
+        if (!IsSourceOfTruth)
+        {
+            _reloadDueAt = -1f;
+            return;
+        }
+
+        if (Time.realtimeSinceStartup < _reloadDueAt)
         {
             return;
         }
@@ -259,12 +268,20 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
 
     private static bool ApplyYaml(string yaml, string source)
     {
-        if (!UsefulRunestonesConfiguration.TryParse(yaml, source, out UsefulRunestonesConfiguration configuration))
+        UsefulRunestonesConfiguration configuration;
+        try
         {
+            configuration = UsefulRunestonesConfiguration.Parse(yaml);
+        }
+        catch (Exception ex)
+        {
+            UsefulRunestonesLogger.LogError(
+                $"Rejected UsefulRunestones YAML from {source}. Keeping the previous configuration. {ex.GetType().Name}: {ex.Message}");
             return false;
         }
 
-        UsefulRunestonesRuntime.SetConfiguration(configuration, yaml);
+        UsefulRunestonesRuntime.SetConfiguration(configuration);
+        UsefulRunestonesLogger.LogInfo($"Loaded UsefulRunestones YAML from {source}.");
         return true;
     }
 }

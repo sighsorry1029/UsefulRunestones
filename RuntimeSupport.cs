@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using UnityEngine;
 
@@ -8,52 +7,20 @@ namespace UsefulRunestones;
 
 internal static partial class UsefulRunestonesRuntime
 {
-    private static readonly HashSet<string> InvalidEntryWarnings = new(StringComparer.OrdinalIgnoreCase);
-    private static RunestoneGlobalPinsDefinition? _runestoneGlobalPins;
-    private static VegvisirGlobalEffectsDefinition? _vegvisirGlobalEffects;
-    private static VegvisirGlobalEffectsLocalizationDefinition? _localization;
-    private static string? _configurationSignature;
+    private static readonly object RuntimeWarningLock = new();
+    private static readonly HashSet<string> RuntimeWarningLogs = new(StringComparer.OrdinalIgnoreCase);
+    private static UsefulRunestonesConfiguration _configuration = new();
 
-    internal static void SetConfiguration(UsefulRunestonesConfiguration configuration, string sourceYaml)
+    internal static void SetConfiguration(UsefulRunestonesConfiguration configuration)
     {
-        _runestoneGlobalPins = configuration.RunestoneGlobalPins;
-        _vegvisirGlobalEffects = configuration.VegvisirGlobalEffects;
-        _localization = configuration.Localization;
-        _configurationSignature = ComputeConfigurationSignature(sourceYaml);
-        InvalidEntryWarnings.Clear();
-        RunestoneGlobalPinWarningLogs.Clear();
-        VegvisirGlobalEffectMissingEffectPrefabWarnings.Clear();
-        VegvisirGlobalEffectInvalidEffectPrefabWarnings.Clear();
+        _configuration = configuration;
+        ClearRuntimeWarnings();
         ResetRunestoneGlobalPinsRuntimeState();
-    }
-
-    private static string ComputeConfigurationSignature(string sourceYaml)
-    {
-        unchecked
-        {
-            int hash = 17;
-            foreach (char value in sourceYaml ?? "")
-            {
-                hash = hash * 31 + value;
-            }
-
-            return hash.ToString("X8", CultureInfo.InvariantCulture);
-        }
     }
 
     private static bool IsGameDataReady()
     {
         return ZoneSystem.instance != null && ZNetScene.instance != null && ObjectDB.instance != null;
-    }
-
-    private static bool HasRunestoneGlobalPinsOverride(RunestoneGlobalPinsDefinition? definition)
-    {
-        return definition?.TargetLocations != null && definition.TargetLocations.Count > 0;
-    }
-
-    private static bool HasVegvisirGlobalEffectsOverride(VegvisirGlobalEffectsDefinition? definition)
-    {
-        return definition?.Biomes != null && definition.Biomes.Count > 0;
     }
 
     private static string GetZoneLocationPrefabName(ZoneSystem.ZoneLocation? location)
@@ -93,11 +60,27 @@ internal static partial class UsefulRunestonesRuntime
 
     private static void WarnInvalidEntry(string message)
     {
-        if (!InvalidEntryWarnings.Add(message))
+        WarnOnce(message, message);
+    }
+
+    private static void WarnOnce(string warningKey, string message)
+    {
+        lock (RuntimeWarningLock)
         {
-            return;
+            if (!RuntimeWarningLogs.Add(warningKey))
+            {
+                return;
+            }
         }
 
         UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(message);
+    }
+
+    private static void ClearRuntimeWarnings()
+    {
+        lock (RuntimeWarningLock)
+        {
+            RuntimeWarningLogs.Clear();
+        }
     }
 }

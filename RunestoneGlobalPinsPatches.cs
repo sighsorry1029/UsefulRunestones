@@ -5,20 +5,13 @@ namespace UsefulRunestones;
 [HarmonyPatch(typeof(RuneStone), nameof(RuneStone.Interact))]
 internal static class RuneStoneInteractGlobalPinsPatch
 {
-    private struct RunestoneInteractionState
+    private static void Prefix(RuneStone __instance, ref string? __state)
     {
-        public bool Hold { get; set; }
-        public string? OriginalLocationName { get; set; }
+        __state = __instance.m_locationName;
     }
 
-    private static void Prefix(RuneStone __instance, bool hold, ref RunestoneInteractionState __state)
+    private static void Postfix(RuneStone __instance, bool hold, string? __state)
     {
-        __state.Hold = hold;
-        __state.OriginalLocationName = __instance.m_locationName;
-    }
-
-    private static void Postfix(RuneStone __instance, RunestoneInteractionState __state)
-    {
-        UsefulRunestonesRuntime.TryApplyRunestoneGlobalPins(__instance, __state.Hold, __state.OriginalLocationName);
+        UsefulRunestonesRuntime.TryApplyRunestoneGlobalPins(__instance, hold, __state);
     }
 }

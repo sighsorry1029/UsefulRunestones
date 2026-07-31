@@ -15,14 +15,11 @@ internal static partial class UsefulRunestonesRuntime
     private static readonly object VegvisirGlobalEffectsLock = new();
     private static readonly System.Random VegvisirGlobalEffectsRandom = new();
     private static readonly ConditionalWeakTable<Vegvisir, VegvisirGlobalEffectSelectionState> VegvisirGlobalEffectSelections = new();
-    private static readonly HashSet<string> VegvisirGlobalEffectMissingEffectPrefabWarnings = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> VegvisirGlobalEffectInvalidEffectPrefabWarnings = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed class VegvisirGlobalEffectCandidate
     {
         public VegvisirGlobalEffectDefinition Definition { get; set; } = new();
         public StatusEffect? StatusEffect { get; set; }
-        public Heightmap.Biome SourceBiome { get; set; }
         public float Weight { get; set; }
         public bool ClearsStatusEffects { get; set; }
         public string EffectKey { get; set; } = "";
@@ -41,6 +38,7 @@ internal static partial class UsefulRunestonesRuntime
         bool hold,
         bool interactionSucceeded)
     {
+        VegvisirGlobalEffectsDefinition? definition = _configuration.VegvisirGlobalEffects;
         if (!interactionSucceeded ||
             hold ||
             vegvisir == null ||
@@ -49,36 +47,20 @@ internal static partial class UsefulRunestonesRuntime
             !UsefulRunestonesPlugin.IsVegvisirGlobalEffectsEnabled() ||
             !IsGameDataReady() ||
             !VegvisirCanOpenMap(vegvisir) ||
-            !HasVegvisirGlobalEffectsConfiguration())
+            definition?.Biomes == null ||
+            definition.Biomes.Count == 0)
         {
             return;
         }
 
-        TryApplyVegvisirGlobalEffects(player, vegvisir);
+        TryApplyVegvisirGlobalEffects(player, vegvisir, definition);
     }
 
-    private static VegvisirGlobalEffectsDefinition? GetEffectiveVegvisirGlobalEffectsDefinition()
+    private static void TryApplyVegvisirGlobalEffects(
+        Player player,
+        Vegvisir vegvisir,
+        VegvisirGlobalEffectsDefinition definition)
     {
-        return HasVegvisirGlobalEffectsOverride(_vegvisirGlobalEffects)
-            ? _vegvisirGlobalEffects
-            : null;
-    }
-
-    private static void TryApplyVegvisirGlobalEffects(Player player, Vegvisir vegvisir)
-    {
-        if (player != Player.m_localPlayer ||
-            !UsefulRunestonesPlugin.IsVegvisirGlobalEffectsEnabled() ||
-            !IsGameDataReady())
-        {
-            return;
-        }
-
-        VegvisirGlobalEffectsDefinition? definition = GetEffectiveVegvisirGlobalEffectsDefinition();
-        if (definition?.Biomes == null || definition.Biomes.Count == 0)
-        {
-            return;
-        }
-
         if (ShouldWaitForVegvisirGlobalEffectsBiomeResolution(definition))
         {
             return;
@@ -143,7 +125,7 @@ internal static partial class UsefulRunestonesRuntime
 
             foreach (VegvisirGlobalEffectDefinition effect in biome.StatusEffects ?? Enumerable.Empty<VegvisirGlobalEffectDefinition>())
             {
-                float weight = Mathf.Max(0f, effect.Weight ?? 1f);
+                float weight = effect.Weight ?? 1f;
                 if (weight <= 0f)
                 {
                     continue;
@@ -157,7 +139,6 @@ internal static partial class UsefulRunestonesRuntime
                         Definition = effect,
                         ClearsStatusEffects = true,
                         EffectKey = VegvisirGlobalEffectClearStatusKey,
-                        SourceBiome = sourceBiome,
                         Weight = weight
                     });
                     continue;
@@ -174,7 +155,6 @@ internal static partial class UsefulRunestonesRuntime
                     Definition = effect,
                     StatusEffect = statusEffect,
                     EffectKey = GetVegvisirGlobalEffectNameKey(statusEffect),
-                    SourceBiome = sourceBiome,
                     Weight = weight
                 });
             }
@@ -240,13 +220,10 @@ internal static partial class UsefulRunestonesRuntime
     private static string BuildVegvisirGlobalEffectCandidateSignature(List<VegvisirGlobalEffectCandidate> candidates)
     {
         StringBuilder builder = new();
-        builder.Append(_configurationSignature ?? "");
         foreach (VegvisirGlobalEffectCandidate candidate in candidates)
         {
             builder
                 .Append('|')
-                .Append(((int)candidate.SourceBiome).ToString(CultureInfo.InvariantCulture))
-                .Append(':')
                 .Append(candidate.EffectKey)
                 .Append(':')
                 .Append(candidate.Weight.ToString("R", CultureInfo.InvariantCulture))
@@ -255,17 +232,12 @@ internal static partial class UsefulRunestonesRuntime
                     GetEffectiveVegvisirGlobalEffectCooldownSeconds(candidate)
                         .ToString("R", CultureInfo.InvariantCulture))
                 .Append(':')
-                .Append(FormatVegvisirGlobalEffectSignatureFloat(candidate.Definition.DurationSeconds))
+                .Append(candidate.Definition.DurationSeconds?.ToString("R", CultureInfo.InvariantCulture) ?? "")
                 .Append(':')
                 .Append(candidate.Definition.EffectPrefab ?? "");
         }
 
         return builder.ToString();
-    }
-
-    private static string FormatVegvisirGlobalEffectSignatureFloat(float? value)
-    {
-        return value.HasValue ? value.Value.ToString("R", CultureInfo.InvariantCulture) : "";
     }
 
     private static bool MatchesVegvisirGlobalEffectBiome(
@@ -276,21 +248,6 @@ internal static partial class UsefulRunestonesRuntime
         if (configuredBiome.Length == 0)
         {
             return true;
-        }
-
-        if (configuredBiome.Contains(',') ||
-            configuredBiome.StartsWith("[", StringComparison.Ordinal) ||
-            configuredBiome.EndsWith("]", StringComparison.Ordinal))
-        {
-            WarnInvalidEntry(
-                $"vegvisirGlobalEffects biome key '{configuredBiome}' is ignored. Use one biome name per row, or All to match every biome.");
-            return false;
-        }
-
-        if (configuredBiome == "*")
-        {
-            WarnInvalidEntry("vegvisirGlobalEffects uses '*' as a biome wildcard. Use All instead.");
-            return false;
         }
 
         if (!BiomeResolutionSupport.TryResolveBiomeToken(configuredBiome, out Heightmap.Biome biomeMask))
@@ -312,8 +269,7 @@ internal static partial class UsefulRunestonesRuntime
                 continue;
             }
 
-            Heightmap.Biome? resolvedBiomeMask = BiomeResolutionSupport.ResolveBiomeMaskOrNull(new[] { configuredBiome });
-            if (BiomeResolutionSupport.ShouldWaitForExpandWorldDataBiomeResolution(new[] { configuredBiome }, resolvedBiomeMask))
+            if (BiomeResolutionSupport.ShouldWaitForExpandWorldDataBiomeResolution(new[] { configuredBiome }))
             {
                 return true;
             }
@@ -349,13 +305,35 @@ internal static partial class UsefulRunestonesRuntime
             return false;
         }
 
-        RemoveVegvisirGlobalEffectCategoryConflicts(seMan, statusEffect);
+        List<StatusEffect> categoryConflicts = new();
+        string category = statusEffect.m_category;
+        if (!string.IsNullOrWhiteSpace(category))
+        {
+            int selectedHash = statusEffect.NameHash();
+            foreach (StatusEffect current in seMan.GetStatusEffects())
+            {
+                if (current != null &&
+                    current.NameHash() != selectedHash &&
+                    string.Equals(current.m_category, category, StringComparison.Ordinal))
+                {
+                    categoryConflicts.Add(current);
+                }
+            }
+        }
 
         StatusEffect? added = seMan.AddStatusEffect(statusEffect, resetTime: true, itemLevel: 0, skillLevel: 0f);
         StatusEffect? granted = added ?? seMan.GetStatusEffect(statusEffect.NameHash());
         if (granted == null)
         {
             return false;
+        }
+
+        foreach (StatusEffect conflict in categoryConflicts)
+        {
+            if (ReferenceEquals(seMan.GetStatusEffect(conflict.NameHash()), conflict))
+            {
+                seMan.RemoveStatusEffect(conflict, quiet: true);
+            }
         }
 
         ApplyVegvisirGlobalEffectDuration(granted, candidate.Definition);
@@ -372,7 +350,9 @@ internal static partial class UsefulRunestonesRuntime
         StatusEffect activeStatusEffect,
         VegvisirGlobalEffectDefinition definition)
     {
-        float durationSeconds = GetEffectiveVegvisirGlobalEffectDurationSeconds(definition, activeStatusEffect);
+        float durationSeconds = definition.DurationSeconds.HasValue && definition.DurationSeconds.Value > 0f
+            ? definition.DurationSeconds.Value
+            : activeStatusEffect.m_ttl > 0f ? activeStatusEffect.m_ttl : 0f;
         if (durationSeconds <= 0f)
         {
             return;
@@ -380,18 +360,6 @@ internal static partial class UsefulRunestonesRuntime
 
         activeStatusEffect.m_ttl = durationSeconds;
         activeStatusEffect.m_time = 0f;
-    }
-
-    private static float GetEffectiveVegvisirGlobalEffectDurationSeconds(
-        VegvisirGlobalEffectDefinition definition,
-        StatusEffect statusEffect)
-    {
-        if (definition.DurationSeconds.HasValue && definition.DurationSeconds.Value > 0f)
-        {
-            return definition.DurationSeconds.Value;
-        }
-
-        return statusEffect.m_ttl > 0f ? statusEffect.m_ttl : 0f;
     }
 
     private static void SpawnVegvisirGlobalEffectPrefab(
@@ -406,14 +374,18 @@ internal static partial class UsefulRunestonesRuntime
 
         if (!IsAllowedVegvisirGlobalEffectPrefabName(effectPrefabName))
         {
-            WarnInvalidVegvisirGlobalEffectPrefab(effectPrefabName);
+            WarnOnce(
+                $"vegvisir|invalid-effect-prefab|{effectPrefabName}",
+                $"vegvisirGlobalEffects effectPrefab '{effectPrefabName}' is ignored. effectPrefab must start with vfx_, sfx_, or fx_ (case-insensitive).");
             return;
         }
 
         GameObject? prefab = ZNetScene.instance.GetPrefab(effectPrefabName);
         if (prefab == null)
         {
-            WarnMissingVegvisirGlobalEffectPrefab(effectPrefabName);
+            WarnOnce(
+                $"vegvisir|missing-effect-prefab|{effectPrefabName}",
+                $"vegvisirGlobalEffects references unknown effect prefab '{effectPrefabName}'.");
             return;
         }
 
@@ -428,56 +400,6 @@ internal static partial class UsefulRunestonesRuntime
         return effectPrefabName.StartsWith("vfx_", StringComparison.OrdinalIgnoreCase) ||
                effectPrefabName.StartsWith("sfx_", StringComparison.OrdinalIgnoreCase) ||
                effectPrefabName.StartsWith("fx_", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void WarnInvalidVegvisirGlobalEffectPrefab(string effectPrefabName)
-    {
-        lock (VegvisirGlobalEffectsLock)
-        {
-            if (!VegvisirGlobalEffectInvalidEffectPrefabWarnings.Add(effectPrefabName))
-            {
-                return;
-            }
-        }
-
-        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(
-            $"vegvisirGlobalEffects effectPrefab '{effectPrefabName}' is ignored. effectPrefab must start with vfx_, sfx_, or fx_ (case-insensitive).");
-    }
-
-    private static void WarnMissingVegvisirGlobalEffectPrefab(string effectPrefabName)
-    {
-        lock (VegvisirGlobalEffectsLock)
-        {
-            if (!VegvisirGlobalEffectMissingEffectPrefabWarnings.Add(effectPrefabName))
-            {
-                return;
-            }
-        }
-
-        UsefulRunestonesPlugin.UsefulRunestonesLogger.LogWarning(
-            $"vegvisirGlobalEffects references unknown effect prefab '{effectPrefabName}'.");
-    }
-
-    private static void RemoveVegvisirGlobalEffectCategoryConflicts(SEMan seMan, StatusEffect statusEffect)
-    {
-        string category = statusEffect.m_category;
-        if (string.IsNullOrWhiteSpace(category))
-        {
-            return;
-        }
-
-        int selectedHash = statusEffect.NameHash();
-        List<StatusEffect> statusEffects = seMan.GetStatusEffects();
-        for (int index = statusEffects.Count - 1; index >= 0; index--)
-        {
-            StatusEffect current = statusEffects[index];
-            if (current != null &&
-                current.NameHash() != selectedHash &&
-                string.Equals(current.m_category, category, StringComparison.Ordinal))
-            {
-                seMan.RemoveStatusEffect(current, quiet: true);
-            }
-        }
     }
 
     private static bool IsVegvisirGlobalEffectOnCooldown(
@@ -551,19 +473,12 @@ internal static partial class UsefulRunestonesRuntime
 
     private static float GetEffectiveVegvisirGlobalEffectCooldownSeconds(VegvisirGlobalEffectCandidate candidate)
     {
-        return GetEffectiveVegvisirGlobalEffectCooldownSeconds(candidate.Definition, candidate.StatusEffect);
-    }
-
-    private static float GetEffectiveVegvisirGlobalEffectCooldownSeconds(
-        VegvisirGlobalEffectDefinition definition,
-        StatusEffect? statusEffect)
-    {
-        if (definition.CooldownSeconds.HasValue)
+        if (candidate.Definition.CooldownSeconds.HasValue)
         {
-            return definition.CooldownSeconds.Value;
+            return candidate.Definition.CooldownSeconds.Value;
         }
 
-        float prefabCooldown = statusEffect?.m_cooldown ?? 0f;
+        float prefabCooldown = candidate.StatusEffect?.m_cooldown ?? 0f;
         return prefabCooldown > 0f ? prefabCooldown : 0f;
     }
 
@@ -578,12 +493,6 @@ internal static partial class UsefulRunestonesRuntime
     {
         string trimmedName = (statusEffectName ?? "").Trim();
         return string.Equals(trimmedName, VegvisirGlobalEffectClearStatusKey, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool HasVegvisirGlobalEffectsConfiguration()
-    {
-        VegvisirGlobalEffectsDefinition? definition = GetEffectiveVegvisirGlobalEffectsDefinition();
-        return definition?.Biomes != null && definition.Biomes.Count > 0;
     }
 
     private static bool VegvisirCanOpenMap(Vegvisir vegvisir)
@@ -605,7 +514,7 @@ internal static partial class UsefulRunestonesRuntime
 
     private static void QueueVegvisirGlobalEffectMessage(Player player, VegvisirGlobalEffectCandidate candidate)
     {
-        VegvisirGlobalEffectsLocalizationDefinition? localization = GetVegvisirGlobalEffectsLocalization();
+        VegvisirGlobalEffectsLocalizationDefinition? localization = _configuration.Localization;
         if (candidate.ClearsStatusEffects)
         {
             QueueVegvisirGlobalEffectCenterMessage(
@@ -628,7 +537,7 @@ internal static partial class UsefulRunestonesRuntime
 
     private static void QueueVegvisirGlobalEffectCooldownMessage(Player player, int remainingCooldownSeconds)
     {
-        VegvisirGlobalEffectsLocalizationDefinition? localization = GetVegvisirGlobalEffectsLocalization();
+        VegvisirGlobalEffectsLocalizationDefinition? localization = _configuration.Localization;
         QueueVegvisirGlobalEffectCenterMessage(
             player,
             FormatVegvisirGlobalEffectCooldownMessage(
@@ -638,17 +547,12 @@ internal static partial class UsefulRunestonesRuntime
 
     private static void QueueVegvisirGlobalEffectAlreadyActiveMessage(Player player, StatusEffect statusEffect)
     {
-        VegvisirGlobalEffectsLocalizationDefinition? localization = GetVegvisirGlobalEffectsLocalization();
+        VegvisirGlobalEffectsLocalizationDefinition? localization = _configuration.Localization;
         QueueVegvisirGlobalEffectCenterMessage(
             player,
             FormatVegvisirGlobalEffectNamedMessage(
                 GetVegvisirGlobalEffectLocalizedText(localization?.MessageVegvisirAlreadyActive, "Already active {name}"),
                 GetVegvisirGlobalEffectDisplayName(statusEffect)));
-    }
-
-    private static VegvisirGlobalEffectsLocalizationDefinition? GetVegvisirGlobalEffectsLocalization()
-    {
-        return _localization;
     }
 
     private static string GetVegvisirGlobalEffectLocalizedText(string? configuredText, string fallbackText)

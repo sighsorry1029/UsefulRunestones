@@ -88,13 +88,6 @@ internal static class BiomeResolutionSupport
         return sawValue;
     }
 
-    internal static Heightmap.Biome? ResolveBiomeMaskOrNull(IEnumerable<string>? configuredBiomes)
-    {
-        return TryResolveBiomeMask(configuredBiomes, out Heightmap.Biome biomeMask)
-            ? biomeMask
-            : null;
-    }
-
     private static bool IsExpandWorldDataPresent()
     {
         return ExpandWorldDataTryGetBiomeMethod != null || ExpandWorldDataIsReadyProperty != null;
@@ -117,21 +110,21 @@ internal static class BiomeResolutionSupport
         }
     }
 
-    internal static bool ShouldWaitForExpandWorldDataBiomeResolution(IEnumerable<string>? configuredBiomes, Heightmap.Biome? resolvedBiomeMask)
+    internal static bool ShouldWaitForExpandWorldDataBiomeResolution(IEnumerable<string>? configuredBiomes)
     {
         if (!HasConfiguredBiomeTokens(configuredBiomes))
         {
             return false;
         }
 
-        if (resolvedBiomeMask.HasValue ||
+        if (TryResolveBiomeMask(configuredBiomes, out _) ||
             !IsExpandWorldDataPresent() ||
             IsExpandWorldDataReadyOrUnavailable())
         {
             return false;
         }
 
-        return !TryResolveBiomeMask(configuredBiomes, out _);
+        return true;
     }
 
     private static bool HasConfiguredBiomeTokens(IEnumerable<string>? configuredBiomes)

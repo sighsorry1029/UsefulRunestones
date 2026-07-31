@@ -25,27 +25,13 @@ internal sealed class UsefulRunestonesConfiguration
     [YamlMember(Order = 3)]
     public VegvisirGlobalEffectsLocalizationDefinition? Localization { get; set; }
 
-    internal static bool TryParse(
-        string yaml,
-        string source,
-        out UsefulRunestonesConfiguration configuration)
+    internal static UsefulRunestonesConfiguration Parse(string yaml)
     {
-        configuration = new UsefulRunestonesConfiguration();
-        try
-        {
-            configuration = string.IsNullOrWhiteSpace(yaml)
-                ? new UsefulRunestonesConfiguration()
-                : Deserializer.Deserialize<UsefulRunestonesConfiguration>(yaml) ?? new UsefulRunestonesConfiguration();
-            Normalize(configuration);
-            UsefulRunestonesPlugin.UsefulRunestonesLogger.LogInfo($"Loaded UsefulRunestones YAML from {source}.");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            UsefulRunestonesPlugin.UsefulRunestonesLogger.LogError(
-                $"Rejected UsefulRunestones YAML from {source}. Keeping the previous configuration. {ex.GetType().Name}: {ex.Message}");
-            return false;
-        }
+        UsefulRunestonesConfiguration configuration = string.IsNullOrWhiteSpace(yaml)
+            ? new UsefulRunestonesConfiguration()
+            : Deserializer.Deserialize<UsefulRunestonesConfiguration>(yaml) ?? new UsefulRunestonesConfiguration();
+        Normalize(configuration);
+        return configuration;
     }
 
     private static void Normalize(UsefulRunestonesConfiguration configuration)
@@ -65,8 +51,8 @@ internal sealed class UsefulRunestonesConfiguration
         foreach (RunestoneGlobalPinTargetDefinition target in definition.TargetLocations)
         {
             target.LocationName = (target.LocationName ?? "").Trim();
-            target.PinName = NormalizeOptionalString(target.PinName);
-            target.PinType = NormalizeOptionalString(target.PinType);
+            target.PinName = ShorthandScalar.NormalizeOptionalString(target.PinName, acceptNullLiteral: false);
+            target.PinType = ShorthandScalar.NormalizeOptionalString(target.PinType, acceptNullLiteral: false);
             target.SourceBiomes = target.SourceBiomes?
                 .Select(value => (value ?? "").Trim())
                 .Where(value => value.Length > 0)
@@ -116,7 +102,7 @@ internal sealed class UsefulRunestonesConfiguration
             effect.DurationSeconds = null;
         }
 
-        effect.EffectPrefab = NormalizeOptionalString(effect.EffectPrefab);
+        effect.EffectPrefab = ShorthandScalar.NormalizeOptionalString(effect.EffectPrefab, acceptNullLiteral: false);
     }
 
     private static void NormalizeLocalization(VegvisirGlobalEffectsLocalizationDefinition? localization)
@@ -126,16 +112,14 @@ internal sealed class UsefulRunestonesConfiguration
             return;
         }
 
-        localization.MessageVegvisirEffectReceived = NormalizeOptionalString(localization.MessageVegvisirEffectReceived);
-        localization.MessageVegvisirClearStatus = NormalizeOptionalString(localization.MessageVegvisirClearStatus);
-        localization.MessageVegvisirBuffCooldown = NormalizeOptionalString(localization.MessageVegvisirBuffCooldown);
-        localization.MessageVegvisirAlreadyActive = NormalizeOptionalString(localization.MessageVegvisirAlreadyActive);
-    }
-
-    private static string? NormalizeOptionalString(string? value)
-    {
-        string trimmed = (value ?? "").Trim();
-        return trimmed.Length == 0 ? null : trimmed;
+        localization.MessageVegvisirEffectReceived =
+            ShorthandScalar.NormalizeOptionalString(localization.MessageVegvisirEffectReceived, acceptNullLiteral: false);
+        localization.MessageVegvisirClearStatus =
+            ShorthandScalar.NormalizeOptionalString(localization.MessageVegvisirClearStatus, acceptNullLiteral: false);
+        localization.MessageVegvisirBuffCooldown =
+            ShorthandScalar.NormalizeOptionalString(localization.MessageVegvisirBuffCooldown, acceptNullLiteral: false);
+        localization.MessageVegvisirAlreadyActive =
+            ShorthandScalar.NormalizeOptionalString(localization.MessageVegvisirAlreadyActive, acceptNullLiteral: false);
     }
 
     internal static string BuildDefaultYaml()
@@ -321,11 +305,11 @@ internal sealed class RunestoneGlobalPinTargetDefinition : IYamlConvertible
     [YamlMember(Order = 2)]
     public float? Chance { get; set; }
     [YamlMember(Order = 3)]
-    public List<string>? SourceBiomes { get; set; }
-    [YamlMember(Order = 4)]
     public string? PinName { get; set; }
-    [YamlMember(Order = 5)]
+    [YamlMember(Order = 4)]
     public string? PinType { get; set; }
+    [YamlMember(Order = 5)]
+    public List<string>? SourceBiomes { get; set; }
 
     void IYamlConvertible.Read(IParser parser, Type expectedType, ObjectDeserializer nestedObjectDeserializer)
     {
@@ -356,8 +340,8 @@ internal sealed class RunestoneGlobalPinTargetDefinition : IYamlConvertible
         Chance = parts.Count > 1
             ? ShorthandScalar.ParseOptionalFloat(parts[1], "chance", "runestoneGlobalPins", acceptNullLiteral: true)
             : null;
-        PinName = parts.Count > 2 ? ShorthandScalar.ParseOptionalString(parts[2], acceptNullLiteral: true) : null;
-        PinType = parts.Count > 3 ? ShorthandScalar.ParseOptionalString(parts[3], acceptNullLiteral: true) : null;
+        PinName = parts.Count > 2 ? ShorthandScalar.NormalizeOptionalString(parts[2], acceptNullLiteral: true) : null;
+        PinType = parts.Count > 3 ? ShorthandScalar.NormalizeOptionalString(parts[3], acceptNullLiteral: true) : null;
         SourceBiomes = parts.Count > 4 ? ParseSourceBiomes(parts[4]) : null;
     }
 
@@ -588,11 +572,11 @@ internal sealed class VegvisirGlobalEffectDefinition : IYamlConvertible
     [YamlIgnore]
     public string StatusEffect { get; set; } = "";
     [YamlIgnore]
-    public float? Weight { get; set; }
+    public float? DurationSeconds { get; set; }
     [YamlIgnore]
     public float? CooldownSeconds { get; set; }
     [YamlIgnore]
-    public float? DurationSeconds { get; set; }
+    public float? Weight { get; set; }
     [YamlIgnore]
     public string? EffectPrefab { get; set; }
 
@@ -631,7 +615,9 @@ internal sealed class VegvisirGlobalEffectDefinition : IYamlConvertible
         Weight = parts.Length > 3
             ? ShorthandScalar.ParseOptionalFloat(parts[3], "weight", "vegvisirGlobalEffects", acceptNullLiteral: false)
             : null;
-        EffectPrefab = parts.Length > 4 ? ShorthandScalar.ParseOptionalString(parts[4], acceptNullLiteral: false) : null;
+        EffectPrefab = parts.Length > 4
+            ? ShorthandScalar.NormalizeOptionalString(parts[4], acceptNullLiteral: false)
+            : null;
     }
 
     private string FormatShorthand()
@@ -680,12 +666,14 @@ internal static class ShorthandScalar
             return null;
         }
 
-        if (float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out float value))
+        if (!float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ||
+            float.IsNaN(value) ||
+            float.IsInfinity(value))
         {
-            return value;
+            throw new YamlException($"{context} value '{trimmed}' is not a valid {fieldName} number.");
         }
 
-        throw new YamlException($"{context} value '{trimmed}' is not a valid {fieldName} number.");
+        return value;
     }
 
     internal static string FormatOptionalFloat(float? value)
@@ -693,7 +681,7 @@ internal static class ShorthandScalar
         return value.HasValue ? value.Value.ToString("R", CultureInfo.InvariantCulture) : "";
     }
 
-    internal static string? ParseOptionalString(string? rawValue, bool acceptNullLiteral)
+    internal static string? NormalizeOptionalString(string? rawValue, bool acceptNullLiteral)
     {
         string trimmed = (rawValue ?? "").Trim();
         return trimmed.Length == 0 ||
