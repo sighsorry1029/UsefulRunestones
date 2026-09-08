@@ -12,6 +12,16 @@ internal static class RuneStoneInteractGlobalPinsPatch
 
     private static void Postfix(RuneStone __instance, bool hold, string? __state)
     {
+        // Vanilla RuneStone.Interact returns false even after a normal interaction; do not gate on __result.
         UsefulRunestonesRuntime.TryApplyRunestoneGlobalPins(__instance, hold, __state);
+    }
+}
+
+[HarmonyPatch(typeof(ZRoutedRpc), nameof(ZRoutedRpc.RPC_RoutedRPC))]
+internal static class RunestoneGlobalPinRoutedRpcPatch
+{
+    private static bool Prefix(ZRoutedRpc __instance, ZRpc rpc, ZPackage pkg)
+    {
+        return UsefulRunestonesRuntime.ShouldProcessRunestoneGlobalPinRoutedRpc(__instance, rpc, pkg);
     }
 }

@@ -14,11 +14,13 @@ internal static partial class UsefulRunestonesRuntime
     private const string VegvisirGlobalEffectClearStatusKey = "VRS_ClearStatus";
     private static readonly object VegvisirGlobalEffectsLock = new();
     private static readonly System.Random VegvisirGlobalEffectsRandom = new();
+    // Selection and cooldowns belong to the loaded managed Vegvisir object, not its world position.
+    // A recreated object gets new state; old state is released when the old object is collected.
     private static readonly ConditionalWeakTable<Vegvisir, VegvisirGlobalEffectSelectionState> VegvisirGlobalEffectSelections = new();
 
     private sealed class VegvisirGlobalEffectCandidate
     {
-        public VegvisirGlobalEffectDefinition Definition { get; set; } = new();
+        public VegvisirGlobalEffectDefinition Definition { get; set; } = null!;
         public StatusEffect? StatusEffect { get; set; }
         public float Weight { get; set; }
         public bool ClearsStatusEffects { get; set; }
@@ -191,7 +193,7 @@ internal static partial class UsefulRunestonesRuntime
 
     private static int SelectVegvisirGlobalEffectCandidateIndex(List<VegvisirGlobalEffectCandidate> candidates)
     {
-        float totalWeight = 0f;
+        double totalWeight = 0.0;
         foreach (VegvisirGlobalEffectCandidate candidate in candidates)
         {
             totalWeight += candidate.Weight;
@@ -204,7 +206,7 @@ internal static partial class UsefulRunestonesRuntime
 
         double roll = VegvisirGlobalEffectsRandom.NextDouble() * totalWeight;
 
-        float cursor = 0f;
+        double cursor = 0.0;
         for (int index = 0; index < candidates.Count; index++)
         {
             cursor += candidates[index].Weight;
@@ -219,6 +221,8 @@ internal static partial class UsefulRunestonesRuntime
 
     private static string BuildVegvisirGlobalEffectCandidateSignature(List<VegvisirGlobalEffectCandidate> candidates)
     {
+        // Ordered keys, weights, effective cooldowns, durations and FX define the selection lifetime.
+        // A changed signature resets selection and cooldowns; localization is deliberately excluded.
         StringBuilder builder = new();
         foreach (VegvisirGlobalEffectCandidate candidate in candidates)
         {
@@ -487,6 +491,41 @@ internal static partial class UsefulRunestonesRuntime
         return string.IsNullOrWhiteSpace(statusEffect.name)
             ? statusEffect.m_name
             : statusEffect.name;
+    }
+
+    private static bool IsGameDataReady()
+    {
+        return ZoneSystem.instance != null && ZNetScene.instance != null && ObjectDB.instance != null;
+    }
+
+    private static StatusEffect? ResolveStatusEffect(string? statusEffectName, string? warnContext)
+    {
+        string trimmedName = (statusEffectName ?? "").Trim();
+        if (trimmedName.Length == 0)
+        {
+            return null;
+        }
+
+        StatusEffect? statusEffect = ObjectDB.instance?.GetStatusEffect(trimmedName.GetStableHashCode());
+        if (statusEffect != null)
+        {
+            return statusEffect;
+        }
+
+        statusEffect = ObjectDB.instance?.m_StatusEffects.FirstOrDefault(effect =>
+            string.Equals(effect.name, trimmedName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(effect.m_name, trimmedName, StringComparison.OrdinalIgnoreCase));
+        if (statusEffect != null)
+        {
+            return statusEffect;
+        }
+
+        if (!string.IsNullOrWhiteSpace(warnContext))
+        {
+            WarnInvalidEntry($"Entry '{warnContext}' references unknown status effect '{trimmedName}'.");
+        }
+
+        return null;
     }
 
     private static bool IsVegvisirGlobalClearStatusEffect(string? statusEffectName)

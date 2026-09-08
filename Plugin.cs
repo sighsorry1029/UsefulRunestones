@@ -15,7 +15,7 @@ namespace UsefulRunestones;
 public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
 {
     internal const string ModName = "UsefulRunestones";
-    internal const string ModVersion = "1.0.1";
+    internal const string ModVersion = "1.0.2";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string YamlFileName = $"{ModName}.yml";
@@ -113,7 +113,7 @@ public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
                 "1 - General",
                 "Enable Runestone Global Pins",
                 Toggle.On,
-                $"If on, pinless RuneStones can reveal one saved map pin from {YamlFileName} runestoneGlobalPins rows. Local selections are stable per loaded RuneStone; server-resolved selections are stable per RuneStone position for the server session.",
+                $"If on, pinless RuneStones can reveal one saved map pin from {YamlFileName} runestoneGlobalPins rows. Single-player and host selections belong to each loaded RuneStone. Remote clients use a stable roll per 16m XZ cell and pin configuration while the server plugin stays loaded; matching locations are resolved for each request.",
                 configManagerOrder: 200);
             _enableVegvisirGlobalEffects = BindOrderedSyncedConfigEntry(
                 "1 - General",

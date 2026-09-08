@@ -14,13 +14,17 @@ internal static partial class UsefulRunestonesRuntime
     private const int RunestoneGlobalPinRpcVersion = 1;
     private const string RunestoneGlobalPinRequestRpc = "UsefulRunestones Runestone GlobalPin Request";
     private const string RunestoneGlobalPinResponseRpc = "UsefulRunestones Runestone GlobalPin Response";
+    private static readonly int RunestoneGlobalPinRequestRpcHash = RunestoneGlobalPinRequestRpc.GetStableHashCode();
+    private static readonly int RunestoneGlobalPinResponseRpcHash = RunestoneGlobalPinResponseRpc.GetStableHashCode();
     private const float RunestoneGlobalPinRpcInteractionDistance = 10f;
     private const double RunestoneGlobalPinRpcRequestIntervalSeconds = 1d;
     private const float RunestoneGlobalPinServerRollCellSize = 16f;
+    // Local selections belong to loaded RuneStone objects; throttling belongs to peer connections.
     private static readonly ConditionalWeakTable<RuneStone, RunestoneGlobalPinsRollState> RunestoneGlobalPinsRolls = new();
     private static readonly ConditionalWeakTable<ZNetPeer, RunestoneGlobalPinRequestState> RunestoneGlobalPinRequestStates = new();
     private static readonly object RunestoneGlobalPinsLock = new();
     private static readonly System.Random RunestoneGlobalPinsRandom = new();
+    // This secret survives world changes while the plugin type remains loaded. It is not a world seed.
     private static readonly byte[] RunestoneGlobalPinServerRollSecret = CreateRunestoneGlobalPinServerRollSecret();
     private static readonly Dictionary<string, string> RunestoneGlobalPinDefaultPinNames = new(StringComparer.OrdinalIgnoreCase);
     private static RunestoneGlobalPinLocationIndex? RunestoneGlobalPinLocationIndexCache;
@@ -40,7 +44,7 @@ internal static partial class UsefulRunestonesRuntime
     private sealed class RunestoneGlobalPinCandidate
     {
         public float Chance { get; set; }
-        public ResolvedRunestoneGlobalPin Pin { get; set; } = new();
+        public ResolvedRunestoneGlobalPin Pin { get; set; } = null!;
     }
 
     private sealed class ResolvedRunestoneGlobalPin
@@ -102,7 +106,7 @@ internal static partial class UsefulRunestonesRuntime
 
         if (RunestoneGlobalPinRegisteredRpcInstance != null)
         {
-            ResetRunestoneGlobalPinsRuntimeState();
+            ClearRunestoneGlobalPinLocationCaches();
         }
 
         rpc.Register<ZPackage>(RunestoneGlobalPinRequestRpc, OnRunestoneGlobalPinRequestRpc);
@@ -110,7 +114,8 @@ internal static partial class UsefulRunestonesRuntime
         RunestoneGlobalPinRegisteredRpcInstance = rpc;
     }
 
-    private static void ResetRunestoneGlobalPinsRuntimeState()
+    // Does not reset local selections, peer throttling, or the server selection secret.
+    private static void ClearRunestoneGlobalPinLocationCaches()
     {
         lock (RunestoneGlobalPinsLock)
         {
@@ -470,6 +475,11 @@ internal static partial class UsefulRunestonesRuntime
         return label;
     }
 
+    private static string GetZoneLocationPrefabName(ZoneSystem.ZoneLocation? location)
+    {
+        return (location?.m_prefabName ?? location?.m_prefab.Name ?? "").Trim();
+    }
+
     private static string GetRunestoneGlobalPinConfiguredDefaultName(GameObject? locationPrefab)
     {
         if (locationPrefab == null)
@@ -533,40 +543,96 @@ internal static partial class UsefulRunestonesRuntime
         return true;
     }
 
+    internal static bool ShouldProcessRunestoneGlobalPinRoutedRpc(
+        ZRoutedRpc routedRpc,
+        ZRpc connection,
+        ZPackage package)
+    {
+        int position = package.GetPos();
+        // Routed header: message ID, sender, target (8 bytes each), ZDOID (12), method hash (4).
+        // Leave unidentifiable packets to Valheim's parser, preserving other RPC behavior.
+        if (package.Size() - position < 40)
+        {
+            return true;
+        }
+
+        try
+        {
+            package.ReadLong();
+            long sender = package.ReadLong();
+            long target = package.ReadLong();
+            long targetZdoUser = package.ReadLong();
+            uint targetZdoId = package.ReadUInt();
+            int method = package.ReadInt();
+            // Constructing a ZDOID consults Valheim's user-ID table, so do it only for our method hashes.
+            if ((method != RunestoneGlobalPinRequestRpcHash && method != RunestoneGlobalPinResponseRpcHash) ||
+                !new ZDOID(targetZdoUser, targetZdoId).IsNone())
+            {
+                return true;
+            }
+
+            // The routed sender is payload data. Authenticate it against the actual receiving connection.
+            ZNetPeer? peer = routedRpc.GetPeer(sender);
+            if (peer == null || !peer.IsReady() || !ReferenceEquals(peer.m_rpc, connection))
+            {
+                return false;
+            }
+
+            if (routedRpc.m_server)
+            {
+                // Never relay client-originated responses or requests addressed to another client.
+                return method == RunestoneGlobalPinRequestRpcHash && target == routedRpc.m_id;
+            }
+
+            return method == RunestoneGlobalPinResponseRpcHash &&
+                   target == routedRpc.m_id &&
+                   peer.m_server &&
+                   sender == routedRpc.GetServerPeerID();
+        }
+        finally
+        {
+            package.SetPos(position);
+        }
+    }
+
     private static void OnRunestoneGlobalPinRequestRpc(long sender, ZPackage package)
     {
         if (ZRoutedRpc.instance == null ||
             ZNet.instance == null ||
             !ZNet.instance.IsServer() ||
-            !TryReadRunestoneGlobalPinRequest(package, out Vector3 runestonePosition, out string runestoneLocationName))
+            !TryReadRunestoneGlobalPinRequest(package, out Vector3 runestonePosition, out string runestoneLocationName) ||
+            !TryResolveServerRunestoneGlobalPin(sender, runestonePosition, runestoneLocationName, out ResolvedRunestoneGlobalPin? pin))
         {
             return;
         }
 
-        ResolvedRunestoneGlobalPin? pin = ResolveServerRunestoneGlobalPin(sender, runestonePosition, runestoneLocationName);
+        // Only accepted requests receive a response. A valid roll with no pin still uses the v1 false payload.
         ZPackage response = new();
         WriteRunestoneGlobalPinResponse(response, pin);
         ZRoutedRpc.instance.InvokeRoutedRPC(sender, RunestoneGlobalPinResponseRpc, response);
     }
 
-    private static ResolvedRunestoneGlobalPin? ResolveServerRunestoneGlobalPin(
+    private static bool TryResolveServerRunestoneGlobalPin(
         long sender,
         Vector3 runestonePosition,
-        string? runestoneLocationName)
+        string? runestoneLocationName,
+        out ResolvedRunestoneGlobalPin? pin)
     {
+        pin = null;
         if (!UsefulRunestonesPlugin.IsRunestoneGlobalPinsEnabled() ||
             !IsValidServerRunestoneGlobalPinRequest(sender, runestonePosition, runestoneLocationName))
         {
-            return null;
+            return false;
         }
 
         RunestoneGlobalPinsDefinition? definition = _configuration.RunestoneGlobalPins;
         if (definition?.TargetLocations == null || definition.TargetLocations.Count == 0)
         {
-            return null;
+            return false;
         }
 
-        return RollServerRunestoneGlobalPin(runestonePosition, definition);
+        pin = RollServerRunestoneGlobalPin(runestonePosition, definition);
+        return true;
     }
 
     private static bool IsValidServerRunestoneGlobalPinRequest(
@@ -719,6 +785,7 @@ internal static partial class UsefulRunestonesRuntime
     private static string CreateRunestoneGlobalPinsDefinitionKey(
         RunestoneGlobalPinsDefinition definition)
     {
+        // Row order and display fields are part of the current selection contract, not just probabilities.
         StringBuilder builder = new();
         if (definition.TargetLocations != null)
         {
@@ -739,6 +806,7 @@ internal static partial class UsefulRunestonesRuntime
         Vector3 runestonePosition,
         RunestoneGlobalPinsDefinition definition)
     {
+        // A cell shares a percentile; candidate filtering and closest-location lookup still run per request.
         string input = string.Concat(
             Mathf.FloorToInt(runestonePosition.x / RunestoneGlobalPinServerRollCellSize)
                 .ToString(CultureInfo.InvariantCulture),

@@ -28,7 +28,7 @@ So vegvisir is still a little useful even though you already know boss locations
 UsefulRunestones focuses on small world-interaction rewards that make exploration more useful:
 
 - Existing RuneStones can point players toward configured landmarks without editing location prefabs.
-- Server owners can tune discovery chance instead of making every interaction deterministic.
+- Server owners can tune target weights and the chance of revealing no pin.
 - Vegvisirs can become biome-flavored reward points instead of one-time boss pointers only.
 - Cooldowns are tracked per loaded Vegvisir and per player, so shared servers can reward exploration without giving unlimited buffs.
 - The YAML stays compact enough to maintain by hand.
@@ -72,6 +72,15 @@ If filtered target chances add up to `1` or less, the remaining chance means no 
 
 When `sourceBiomes` is omitted or empty, a RuneStone can reveal the target only from the target location's own biome. Add source biomes when you want a RuneStone in one biome to reveal a target in another biome.
 
+### Selection lifetime
+
+- Single-player and the host's own interactions keep one result per loaded RuneStone object. Recreating that object (for example, after zone unloading) allows a new roll. Changing the pin definition also allows a new roll.
+- Remote clients ask the server. The server derives a repeatable roll from the RuneStone's **16m XZ cell**, the pin definition, and a secret that lasts while the plugin remains loaded. Height is not part of the cell. This is not a world-seed-based or saved-world result.
+- Nearby RuneStones in one cell share a roll percentile, not necessarily the same target: the server resolves eligible candidates and the nearest location for each request. Changes to available locations can therefore affect the result.
+- Pin definition order, names, icons, chances, and source biomes participate in the selection key. Editing display fields can change the roll too. Restarting the game/server creates a new secret; changing worlds without unloading the plugin does not.
+
+Consequently, unloading a zone does not reroll a remote client's percentile while the server plugin remains loaded, but this does not promise a permanent pin or no-pin result at that world position. The local and remote policies are intentionally unchanged.
+
 ## Vegvisir Global Effects
 
 `vegvisirGlobalEffects` rows are grouped by biome:
@@ -106,6 +115,8 @@ Cooldown values:
 
 `VRS_ClearStatus` is a built-in miss reward that clears current status effects and shows the configured clear-status message.
 
+Rewards and per-player cooldowns belong to each loaded Vegvisir object on the local player's client. Recreating the object allows a new reward selection and fresh cooldowns; rewards are not saved by world position. Changing the ordered candidate keys, weights, effective cooldowns, duration overrides, or FX also resets selection and cooldowns on the next interaction. Localization-only changes do not reset them.
+
 ## Localization
 
 Optional localization fields:
@@ -132,6 +143,21 @@ UsefulRunestones is designed to sit beside the other standalone mods:
 - Use UsefulRunestones for pinless RuneStone global pins and Vegvisir rewards.
 
 If another mod owns the same RuneStone or Vegvisir interaction, disable the overlapping UsefulRunestones feature in the BepInEx config.
+
+## Developer Validation
+
+With the local paths in `environment.props` configured, build and copy the final merged plugin DLL into the game, then run the managed smoke checks in a fresh PowerShell 7 process:
+
+```powershell
+dotnet build UsefulRunestones.sln -c Debug -p:DeployToGame=true
+pwsh -NoProfile -File Tests/SmokeTests.ps1 -Configuration Debug
+```
+
+Use `-p:DeployToGame=false` to skip the game DLL copy. The Debug build does not create a Thunderstore package. The smoke checks load the built mod, its publicized Valheim build references, and native Unity assemblies; the script itself does not launch Valheim, deploy the mod, or create a package. Passing does not verify Harmony patch activation or private-member access in the game's Mono runtime. A normal Release build creates a distribution package and requires an explicit release request.
+
+Before release, also test single-player, a listen host plus a remote client, and a dedicated server: pin/no-pin interactions, repeated requests, reconnection, zone unload/reload, YAML reload, Vegvisir cooldowns and conflicting status effects, and Expand World Data both installed and absent. World-edit mods that reset locations require their own compatibility check.
+
+The pin RPC names and v1 payload remain unchanged. This mod's global pin RPCs check the actual connection against the claimed sender before dispatch/relay. Invalid or throttled requests receive no response; an accepted roll with no pin still sends the normal no-pin response. Install the updated mod on the server as well as clients: a client cannot independently authenticate the original sender of traffic relayed by an older server.
 
 ## GitHub
 https://github.com/sighsorry1029/UsefulRunestones
