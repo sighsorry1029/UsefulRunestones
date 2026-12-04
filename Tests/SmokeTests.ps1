@@ -1,7 +1,7 @@
-#requires -Version 5.1
+#requires -Version 7.4
 <#
-Run in a fresh Windows PowerShell (.NET Framework) process after a separate build:
-  powershell.exe -NoProfile -File Tests/SmokeTests.ps1 -Configuration Debug
+Run in a fresh PowerShell 7 process after a separate build:
+  pwsh -NoProfile -File Tests/SmokeTests.ps1 -Configuration Debug
 This script reads the built DLL and original Valheim/Unity assemblies.
 Non-public access uses the mod's cached Harmony accessors. It does not build,
 deploy, or write files. Passing does not prove Mono access or Harmony activation.
@@ -9,19 +9,21 @@ deploy, or write files. Passing does not prove Mono access or Harmony activation
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [string]$GameManagedPath
+    [string]$GameManagedPath,
+    [string]$HarmonyPath
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSEdition -ne 'Desktop') {
-    throw 'Run with powershell.exe (Windows PowerShell/.NET Framework), not pwsh. The installed Harmony runtime is not compatible with this .NET Core harness.'
-}
 $repoRoot = Split-Path -Parent $PSScriptRoot
 [xml]$environment = Get-Content -LiteralPath (Join-Path $repoRoot 'environment.props') -Raw
 $managedPath = if ($GameManagedPath) { $GameManagedPath } else { Join-Path ([string]$environment.Project.PropertyGroup.ValheimGamePath) 'valheim_Data/Managed' }
 $gameAssemblyPath = Join-Path $managedPath 'assembly_valheim.dll'
-$bepInExCorePath = Join-Path ([string]$environment.Project.PropertyGroup.ValheimGamePath) 'BepInEx/core'
+$corePath = Join-Path ([string]$environment.Project.PropertyGroup.ValheimGamePath) 'BepInEx/core'
+if (!$HarmonyPath) {
+    $cache = $env:NUGET_PACKAGES ?? (Join-Path $env:USERPROFILE '.nuget/packages')
+    $HarmonyPath = Join-Path $cache 'harmonyx/2.9.0/lib/netstandard2.0/0Harmony.dll'
+}
 $modPath = Join-Path $repoRoot "bin/$Configuration/UsefulRunestones.dll"
 $script:checks = 0
 
@@ -33,23 +35,30 @@ function Assert-True([bool]$Condition, [string]$Message) {
 foreach ($path in @(
     (Join-Path $managedPath 'UnityEngine.CoreModule.dll'),
     (Join-Path $managedPath 'UnityEngine.dll'),
-    (Join-Path $bepInExCorePath '0Harmony.dll'),
+    (Join-Path $corePath 'Mono.Cecil.dll'),
+    (Join-Path $corePath 'MonoMod.Utils.dll'),
+    (Join-Path $corePath 'MonoMod.RuntimeDetour.dll'),
+    $HarmonyPath,
+    (Join-Path $managedPath 'SoftReferenceableAssets.dll'),
     (Join-Path $managedPath 'assembly_utils.dll'),
     $gameAssemblyPath
 )) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Dependency not found: $path" }
-    # Load the installed Harmony bytes without modifying game files or their file metadata.
-    if ([IO.Path]::GetFileName($path) -eq '0Harmony.dll') {
-        [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($path))
-    } else {
-        [void][Reflection.Assembly]::LoadFrom($path)
-    }
+    [void][Reflection.Assembly]::LoadFrom($path)
 }
 if (-not (Test-Path -LiteralPath $modPath -PathType Leaf)) { throw "Build the mod first: $modPath" }
 $assembly = [Reflection.Assembly]::LoadFrom($modPath)
 $staticFlags = [Reflection.BindingFlags]'Static, Public, NonPublic'
 $configurationType = $assembly.GetType('UsefulRunestones.UsefulRunestonesConfiguration', $true)
 $runtimeType = $assembly.GetType('UsefulRunestones.UsefulRunestonesRuntime', $true)
+# The bundled MonoMod's default emitter expects older CLR internals.
+$previousEmitter = $env:MONOMOD_DMD_TYPE
+try {
+    $env:MONOMOD_DMD_TYPE = 'cecil'
+    [Runtime.CompilerServices.RuntimeHelpers]::RunClassConstructor($runtimeType.TypeHandle)
+} finally {
+    $env:MONOMOD_DMD_TYPE = $previousEmitter
+}
 $parseMethod = $configurationType.GetMethod('Parse', $staticFlags)
 
 function Parse-Configuration([string]$Yaml) {
@@ -297,8 +306,23 @@ foreach ($methodName in @('GetServerPeerID', 'GetPeer', 'RPC_RoutedRPC')) {
 }
 $rpcTarget = $routedType.GetMethod('RPC_RoutedRPC', $instanceFlags, $null, [type[]]@($rpcType, $packageType), $null)
 Assert-True ($null -ne $rpcTarget -and $rpcTarget.ReturnType -eq [void]) 'Routed RPC Harmony target retains its signature'
-# Interact targets require metadata inspection or the game: their 1.0 interfaces
-# have default implementations that .NET Framework cannot load.
+foreach ($typeName in @('RuneStone', 'Vegvisir')) {
+    $interact = $gameAssembly.GetType($typeName, $true).GetMethod('Interact', [type[]]@($gameAssembly.GetType('Humanoid', $true), [bool], [bool]))
+    Assert-True ($interact.ReturnType -eq [bool] -and ($interact.GetParameters().Name -join ',') -ceq 'character,hold,alt') "$typeName retains its Harmony interaction contract"
+}
+
+# Seed the soft reference's cached name so the fallback needs no Unity asset loader.
+$lookup = $runtimeType.GetMethod('GetZoneLocationPrefabName', $staticFlags)
+$locationType = $lookup.GetParameters()[0].ParameterType
+$location = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($locationType)
+$prefabField = $locationType.GetField('m_prefab')
+$prefab = $prefabField.GetValue($location)
+$prefabField.FieldType.GetField('m_name', $instanceFlags).SetValue($prefab, ' Vendor_BlackForest ')
+$prefabField.SetValue($location, $prefab)
+Assert-True ($lookup.Invoke($null, @($location)) -ceq 'Vendor_BlackForest') 'Location lookup falls back to SoftReference.name'
+$location.m_prefabName = ' Override '
+Assert-True ($lookup.Invoke($null, @($location)) -ceq 'Override') 'Configured location name takes precedence'
+Assert-True ($lookup.Invoke($null, @($null)) -ceq '') 'Missing location has no name'
 
 # No Unity constructors or virtual ResetTime calls: both derived effects have extra
 # reset behavior that must not run when merely overriding the granted duration.

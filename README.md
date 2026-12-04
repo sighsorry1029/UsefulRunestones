@@ -146,16 +146,16 @@ If another mod owns the same RuneStone or Vegvisir interaction, disable the over
 
 ## Developer Validation
 
-The current compatibility target is Valheim 1.0.7 (Windows client build 25185596 / dedicated server build 25185644). Build references use the original game assemblies, not publicized copies. The embedded ServerSync adaptation and its provenance are documented in `Libs/ServerSync.NOTICE.md`.
+This release targets Valheim 1.0.31 (Windows client build 26948984 and dedicated server build 26949048). To build against a specific set of original game assemblies, pass `-p:CorlibPath=<Managed directory>` to MSBuild. See `Libs/ServerSync.NOTICE.md` in the source repository for the embedded ServerSync version.
 
-With the local paths in `environment.props` configured, build and copy the final merged plugin DLL into the game, then run the managed smoke checks in a fresh Windows PowerShell 5.1 (.NET Framework) process:
+Configure the local paths in `environment.props`. The smoke checks require PowerShell 7.4+ for the game's float serialization and the .NET Standard 2.0 build of HarmonyX 2.9.0. Restore that package to the NuGet cache or pass `-HarmonyPath <path to 0Harmony.dll>`. The plugin itself uses the game's installed Harmony.
 
 ```powershell
 dotnet build UsefulRunestones.sln -c Debug -p:DeployToGame=true
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File Tests/SmokeTests.ps1 -Configuration Debug
+pwsh -NoProfile -File Tests/SmokeTests.ps1 -Configuration Debug
 ```
 
-Use `-p:DeployToGame=false` to skip the game DLL copy. The Debug build does not create a Thunderstore package. The smoke checks load the built mod, original Valheim/Unity assemblies and installed Harmony; use `-GameManagedPath <original Managed directory>` to check a dedicated server snapshot in a separate process. PowerShell 7 is not supported by this harness with the installed Harmony runtime. The script itself does not launch Valheim, deploy the mod, or create a package. Passing does not verify Harmony patch activation or private-member access in the game's Mono runtime. A normal Release build creates a distribution package and requires an explicit release request.
+Use `-p:DeployToGame=false` to skip the game DLL copy. Only Release builds create a distribution package. Run the checks in a fresh process for each client or server snapshot with `-GameManagedPath <original Managed directory>`. Passing does not verify Harmony patch activation or private-member access in the game's Mono runtime.
 
 Before release, also test single-player, a listen host plus a remote client, and a dedicated server: pin/no-pin interactions, repeated requests, reconnection, zone unload/reload, YAML reload, Vegvisir cooldowns and conflicting status effects, and Expand World Data both installed and absent. World-edit mods that reset locations require their own compatibility check.
 

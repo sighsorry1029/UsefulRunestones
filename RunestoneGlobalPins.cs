@@ -487,7 +487,7 @@ internal static partial class UsefulRunestonesRuntime
 
     private static string GetZoneLocationPrefabName(ZoneSystem.ZoneLocation? location)
     {
-        return (location?.m_prefabName ?? location?.m_prefab.Name ?? "").Trim();
+        return (location?.m_prefabName ?? location?.m_prefab.name ?? "").Trim();
     }
 
     private static string GetRunestoneGlobalPinConfiguredDefaultName(GameObject? locationPrefab)

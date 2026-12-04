@@ -5,18 +5,12 @@ UsefulRunestones vendors `ServerSync.dll` here and merges it into its plugin wit
 - Upstream: https://github.com/blaxxun-boop/ServerSync/tree/c57c2aa54e07cdcc7630d6068699ea781622323e
 - Local source baseline: `valheim-1.0.7-r1` (2026-09-09), original Valheim 1.0.7 Windows client b25185596 / dedicated server b25185644.
 - Assembly identity remains `ServerSync, Version=1.0.0.0`; file version `1.0.0.1`. This is a local adaptation, not an upstream release.
-- Vendored DLL SHA-256: `648A6C156209EF12F80F5152615DA744907AD0100CC8349D2131B934750B6D1E`.
-- Previous DLL SHA-256: `166956302A294E224474B26F4C7D58409084AD3F48BD0AF1FEB7551F229C8F60` (matches the preserved common baseline).
+- SHA-256 of the shared r1 DLL used since UsefulRunestones 1.0.4 is `B4DD786997F4E90D770F09EF3E9D64154754FE7E8EDFB4841795751895B35846`.
+- UsefulRunestones 1.0.3 used a separate build of the same source, SHA-256 `648A6C156209EF12F80F5152615DA744907AD0100CC8349D2131B934750B6D1E`.
 
 The adaptation recompiles `ZRoutedRpc.Everybody` as the new game's constant, uses the equivalent public `ZNet.IsAdmin(string)` at three authorization sites, and queues `PlayerList`, `HistoricalPlayerList`, `AdminList`, and `NetTime` behind buffered `PeerInfo`. This prevents those packets overtaking the message that registers their receivers. Existing wire identifiers, serialization, authorization policy, FIFO/version-marker behavior and public/protected API remain unchanged. The private administrator-file watcher is retained because replacing it with a list getter would lose file-refresh behavior.
 
-Reproducible source/build inputs are preserved locally under `C:/Users/blizz/.codex/references/valheim/integrations/serversync/versions/valheim-1.0.7-r1/`. This vendored binary was built from `src/ConfigSync.cs`, `src/Properties/AssemblyInfo.cs`, `src/ServerSync.csproj`, `src/global.json`, and the license, copied into this checkout's ignored `obj/ServerSync107Source` directory. Build from that source directory using its pinned SDK and original references:
-
-```powershell
-dotnet build ServerSync.csproj -c Debug -p:DeployToGame=false `
-  '-p:BepInExCorePath=C:/Program Files (x86)/Steam/steamapps/common/Valheim/BepInEx/core' `
-  '-p:GameManagedPath=C:/Users/blizz/.codex/references/valheim/snapshots/client-b25185596-windows-x64-20260909T131109Z/original/valheim_Data/Managed'
-```
+The shared reference archive at `integrations/serversync/versions/valheim-1.0.7-r1` contains the fixed `lib/net48/ServerSync.dll`, its checksum in `manifest.json`, and the source. To reproduce the binary, use `Build.ps1 -Target client` with the original inputs listed in `build-inputs.json`.
 
 `ConfigSync.cs` SHA-256: `3EC0BF8370F0D420E73DE0AE6AFDF3FACF786BE20D40560501E84C564F8AECC0`.
 Use the common baseline's build-inputs and verification documentation when rebuilding elsewhere; the source archive is not a normal consumer build dependency. Static API/reference checks and isolated buffering tests passed against both original game targets. Real Unity/Mono, multiplayer authentication, multi-mod patch composition and full configuration synchronization still require in-game validation.

@@ -15,7 +15,7 @@ namespace UsefulRunestones;
 public sealed class UsefulRunestonesPlugin : BaseUnityPlugin
 {
     internal const string ModName = "UsefulRunestones";
-    internal const string ModVersion = "1.0.3";
+    internal const string ModVersion = "1.0.4";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string YamlFileName = $"{ModName}.yml";
