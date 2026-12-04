@@ -1,21 +1,27 @@
-#requires -Version 7.0
+#requires -Version 5.1
 <#
-Run in a fresh PowerShell 7 process after a separate build:
-  pwsh -NoProfile -File Tests/SmokeTests.ps1 -Configuration Debug
-This script reads the built DLL and the same publicized Valheim references used
-by the build; native Unity assemblies are loaded unchanged. It does not build,
+Run in a fresh Windows PowerShell (.NET Framework) process after a separate build:
+  powershell.exe -NoProfile -File Tests/SmokeTests.ps1 -Configuration Debug
+This script reads the built DLL and original Valheim/Unity assemblies.
+Non-public access uses the mod's cached Harmony accessors. It does not build,
 deploy, or write files. Passing does not prove Mono access or Harmony activation.
 #>
 [CmdletBinding()]
-param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug')
+param(
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+    [string]$GameManagedPath
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Desktop') {
+    throw 'Run with powershell.exe (Windows PowerShell/.NET Framework), not pwsh. The installed Harmony runtime is not compatible with this .NET Core harness.'
+}
 $repoRoot = Split-Path -Parent $PSScriptRoot
 [xml]$environment = Get-Content -LiteralPath (Join-Path $repoRoot 'environment.props') -Raw
-$managedPath = Join-Path ([string]$environment.Project.PropertyGroup.ValheimGamePath) 'valheim_Data/Managed'
-$publicizedPath = ([string]$environment.Project.PropertyGroup.PublicizedAssembliesPath).Replace('$(ValheimGamePath)', [string]$environment.Project.PropertyGroup.ValheimGamePath)
-$gameAssemblyPath = Join-Path $publicizedPath 'assembly_valheim_publicized.dll'
+$managedPath = if ($GameManagedPath) { $GameManagedPath } else { Join-Path ([string]$environment.Project.PropertyGroup.ValheimGamePath) 'valheim_Data/Managed' }
+$gameAssemblyPath = Join-Path $managedPath 'assembly_valheim.dll'
+$bepInExCorePath = Join-Path ([string]$environment.Project.PropertyGroup.ValheimGamePath) 'BepInEx/core'
 $modPath = Join-Path $repoRoot "bin/$Configuration/UsefulRunestones.dll"
 $script:checks = 0
 
@@ -27,11 +33,17 @@ function Assert-True([bool]$Condition, [string]$Message) {
 foreach ($path in @(
     (Join-Path $managedPath 'UnityEngine.CoreModule.dll'),
     (Join-Path $managedPath 'UnityEngine.dll'),
-    (Join-Path $publicizedPath 'assembly_utils_publicized.dll'),
+    (Join-Path $bepInExCorePath '0Harmony.dll'),
+    (Join-Path $managedPath 'assembly_utils.dll'),
     $gameAssemblyPath
 )) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Dependency not found: $path" }
-    [void][Reflection.Assembly]::LoadFrom($path)
+    # Load the installed Harmony bytes without modifying game files or their file metadata.
+    if ([IO.Path]::GetFileName($path) -eq '0Harmony.dll') {
+        [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($path))
+    } else {
+        [void][Reflection.Assembly]::LoadFrom($path)
+    }
 }
 if (-not (Test-Path -LiteralPath $modPath -PathType Leaf)) { throw "Build the mod first: $modPath" }
 $assembly = [Reflection.Assembly]::LoadFrom($modPath)
@@ -152,7 +164,7 @@ foreach ($case in @(
 }
 
 # The current server contract is cell-based and process-local, not world-persistent.
-$vectorType = [type]::GetType('UnityEngine.Vector3, UnityEngine.CoreModule', $true)
+$vectorType = [Reflection.Assembly]::LoadFrom((Join-Path $managedPath 'UnityEngine.CoreModule.dll')).GetType('UnityEngine.Vector3', $true)
 $rollMethod = $runtimeType.GetMethod('CreateRunestoneGlobalPinServerSelectionRoll', $staticFlags)
 function Server-Roll([single]$X, [single]$Y, [single]$Z) {
     $point = [Activator]::CreateInstance($vectorType, [object[]]@($X, $Y, $Z))
@@ -182,18 +194,18 @@ $instanceFlags = [Reflection.BindingFlags]'Instance, Public, NonPublic'
 $ingressMethod = $runtimeType.GetMethod('ShouldProcessRunestoneGlobalPinRoutedRpc', $staticFlags)
 $requestHash = $runtimeType.GetField('RunestoneGlobalPinRequestRpcHash', $staticFlags).GetValue($null)
 $responseHash = $runtimeType.GetField('RunestoneGlobalPinResponseRpcHash', $staticFlags).GetValue($null)
-$connectionA = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($rpcType)
-$connectionB = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($rpcType)
+$connectionA = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($rpcType)
+$connectionB = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($rpcType)
 
 function New-Peer([long]$Uid, $Connection, [bool]$IsServer) {
-    $peer = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($peerType)
+    $peer = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($peerType)
     $peer.m_uid = $Uid
     $peer.m_rpc = $Connection
     $peer.m_server = $IsServer
     return $peer
 }
 function New-Router([bool]$IsServer, [long]$Uid, [object[]]$Peers) {
-    $router = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($routedType)
+    $router = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($routedType)
     $routedType.GetField('m_server', $instanceFlags).SetValue($router, $IsServer)
     $routedType.GetField('m_id', $instanceFlags).SetValue($router, $Uid)
     $listType = [Collections.Generic.List``1].MakeGenericType([type[]]@($peerType))
@@ -202,7 +214,7 @@ function New-Router([bool]$IsServer, [long]$Uid, [object[]]$Peers) {
     $routedType.GetField('m_peers', $instanceFlags).SetValue($router, $peersList)
     return $router
 }
-function New-RoutedPackage([long]$Sender, [long]$Target, [int]$Method, [long]$ZdoUser = 0, [uint]$ZdoId = 0, [int]$Offset = 0) {
+function New-RoutedPackage([long]$Sender, [long]$Target, [int]$Method, [long]$ZdoUser = 0, [uint32]$ZdoId = 0, [int]$Offset = 0) {
     $package = [Activator]::CreateInstance($packageType)
     for ($i = 0; $i -lt $Offset; $i++) { Write-PackageValue $package ([byte]42) }
     foreach ($value in @([long]1, $Sender, $Target, $ZdoUser, $ZdoId, $Method)) { Write-PackageValue $package $value }
@@ -210,8 +222,7 @@ function New-RoutedPackage([long]$Sender, [long]$Target, [int]$Method, [long]$Zd
     $null = $packageSetPos.Invoke($package, [object[]]@($Offset))
     return $package
 }
-# Explicit reflection avoids PowerShell's overload adapter inspecting optional
-# publicizer-specific assembly attributes (for example JotunnBuildTask metadata).
+# Explicit reflection selects the exact wire type instead of an adapter-selected overload.
 function Write-PackageValue($Package, $Value) {
     $method = $packageType.GetMethod('Write', [type[]]@($Value.GetType()))
     $null = $method.Invoke($Package, [object[]]@($Value))
@@ -272,6 +283,39 @@ foreach ($expectedPin in @($null, $resolvedPin)) {
     if ($null -eq $expectedPin) { Assert-True ($null -eq $actualPin) 'No-pin response round-trips as null' }
     else {
         Assert-True ($actualPin.LocationName -eq $expectedPin.LocationName -and $actualPin.PinName -eq $expectedPin.PinName -and $actualPin.PinType -eq $expectedPin.PinType -and $actualPin.Position.Equals($expectedPin.Position)) 'Pin response fields round-trip unchanged'
+    }
+}
+
+# Check the actual 1.0 game contracts; a publicized fixture must not pass these checks.
+$everybody = $routedType.GetField('Everybody', $staticFlags)
+Assert-True ($everybody.IsLiteral -and $everybody.GetRawConstantValue() -eq 0) 'Everybody is the native 1.0 broadcast constant'
+foreach ($fieldName in @('m_server', 'm_id')) {
+    Assert-True ($routedType.GetField($fieldName, $instanceFlags).IsPrivate) "ZRoutedRpc.$fieldName retains its original access level"
+}
+foreach ($methodName in @('GetServerPeerID', 'GetPeer', 'RPC_RoutedRPC')) {
+    Assert-True ($routedType.GetMethod($methodName, $instanceFlags).IsPrivate) "ZRoutedRpc.$methodName retains its original access level"
+}
+$rpcTarget = $routedType.GetMethod('RPC_RoutedRPC', $instanceFlags, $null, [type[]]@($rpcType, $packageType), $null)
+Assert-True ($null -ne $rpcTarget -and $rpcTarget.ReturnType -eq [void]) 'Routed RPC Harmony target retains its signature'
+# Interact targets require metadata inspection or the game: their 1.0 interfaces
+# have default implementations that .NET Framework cannot load.
+
+# No Unity constructors or virtual ResetTime calls: both derived effects have extra
+# reset behavior that must not run when merely overriding the granted duration.
+$statusEffectType = $gameAssembly.GetType('StatusEffect', $true)
+$elapsedField = $statusEffectType.GetField('m_time', $instanceFlags)
+$ttlField = $statusEffectType.GetField('m_ttl', $instanceFlags)
+Assert-True $elapsedField.IsFamily 'StatusEffect elapsed time remains protected in the original game'
+$applyDuration = $runtimeType.GetMethod('ApplyVegvisirGlobalEffectDuration', $staticFlags)
+foreach ($typeName in @('StatusEffect', 'SE_Stats', 'SE_Rested')) {
+    foreach ($case in @(@('Rested, 45', 100, 45, 0), @('Rested', 100, 100, 0), @('Rested', 0, 0, 25))) {
+        $effectInstance = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($gameAssembly.GetType($typeName, $true))
+        $ttlField.SetValue($effectInstance, [single]$case[1])
+        $elapsedField.SetValue($effectInstance, [single]25)
+        $definition = (Parse-Configuration (Effect-Yaml $case[0])).VegvisirGlobalEffects.Biomes[0].StatusEffects[0]
+        $null = $applyDuration.Invoke($null, [object[]]@($effectInstance, $definition))
+        Assert-True ($ttlField.GetValue($effectInstance) -eq $case[2]) "$typeName preserves duration override/default behavior"
+        Assert-True ($elapsedField.GetValue($effectInstance) -eq $case[3]) "$typeName preserves elapsed time without virtual reset side effects"
     }
 }
 

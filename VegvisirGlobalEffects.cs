@@ -5,12 +5,17 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using HarmonyLib;
 using UnityEngine;
 
 namespace UsefulRunestones;
 
 internal static partial class UsefulRunestonesRuntime
 {
+    // ResetTime is virtual: SE_Rested recomputes TTL and SE_Stats repeats startup effects.
+    // Preserve the existing duration-only reset without invoking those additional policies.
+    private static readonly AccessTools.FieldRef<StatusEffect, float> VegvisirEffectElapsedTime =
+        AccessTools.FieldRefAccess<StatusEffect, float>("m_time");
     private const string VegvisirGlobalEffectClearStatusKey = "VRS_ClearStatus";
     private static readonly object VegvisirGlobalEffectsLock = new();
     private static readonly System.Random VegvisirGlobalEffectsRandom = new();
@@ -325,7 +330,7 @@ internal static partial class UsefulRunestonesRuntime
             }
         }
 
-        StatusEffect? added = seMan.AddStatusEffect(statusEffect, resetTime: true, itemLevel: 0, skillLevel: 0f);
+        StatusEffect? added = seMan.AddStatusEffect(statusEffect, resetTime: true, itemLevel: 0, skillLevel: 0f, variant: -1);
         StatusEffect? granted = added ?? seMan.GetStatusEffect(statusEffect.NameHash());
         if (granted == null)
         {
@@ -363,7 +368,7 @@ internal static partial class UsefulRunestonesRuntime
         }
 
         activeStatusEffect.m_ttl = durationSeconds;
-        activeStatusEffect.m_time = 0f;
+        VegvisirEffectElapsedTime(activeStatusEffect) = 0f;
     }
 
     private static void SpawnVegvisirGlobalEffectPrefab(

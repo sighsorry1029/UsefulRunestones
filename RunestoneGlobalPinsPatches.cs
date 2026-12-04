@@ -17,7 +17,7 @@ internal static class RuneStoneInteractGlobalPinsPatch
     }
 }
 
-[HarmonyPatch(typeof(ZRoutedRpc), nameof(ZRoutedRpc.RPC_RoutedRPC))]
+[HarmonyPatch(typeof(ZRoutedRpc), "RPC_RoutedRPC", typeof(ZRpc), typeof(ZPackage))]
 internal static class RunestoneGlobalPinRoutedRpcPatch
 {
     private static bool Prefix(ZRoutedRpc __instance, ZRpc rpc, ZPackage pkg)

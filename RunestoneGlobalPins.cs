@@ -5,12 +5,22 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using HarmonyLib;
 using UnityEngine;
 
 namespace UsefulRunestones;
 
 internal static partial class UsefulRunestonesRuntime
 {
+    // These are private in the original 1.0.7 assembly. Resolve once, not per interaction/RPC.
+    private static readonly Func<ZRoutedRpc, long> GetRunestoneServerPeerId =
+        AccessTools.MethodDelegate<Func<ZRoutedRpc, long>>(AccessTools.DeclaredMethod(typeof(ZRoutedRpc), "GetServerPeerID", Type.EmptyTypes));
+    private static readonly Func<ZRoutedRpc, long, ZNetPeer?> GetRunestonePeer =
+        AccessTools.MethodDelegate<Func<ZRoutedRpc, long, ZNetPeer?>>(AccessTools.DeclaredMethod(typeof(ZRoutedRpc), "GetPeer", new[] { typeof(long) }));
+    private static readonly AccessTools.FieldRef<ZRoutedRpc, bool> RunestoneRpcIsServer =
+        AccessTools.FieldRefAccess<ZRoutedRpc, bool>("m_server");
+    private static readonly AccessTools.FieldRef<ZRoutedRpc, long> RunestoneRpcId =
+        AccessTools.FieldRefAccess<ZRoutedRpc, long>("m_id");
     private const int RunestoneGlobalPinRpcVersion = 1;
     private const string RunestoneGlobalPinRequestRpc = "UsefulRunestones Runestone GlobalPin Request";
     private const string RunestoneGlobalPinResponseRpc = "UsefulRunestones Runestone GlobalPin Response";
@@ -534,7 +544,7 @@ internal static partial class UsefulRunestonesRuntime
         package.Write(RunestoneGlobalPinRpcVersion);
         package.Write(runestone.transform.position);
         package.Write(runestoneLocationName ?? runestone.m_locationName ?? "");
-        long serverPeerId = ZRoutedRpc.instance.GetServerPeerID();
+        long serverPeerId = GetRunestoneServerPeerId(ZRoutedRpc.instance);
         if (serverPeerId != 0L)
         {
             ZRoutedRpc.instance.InvokeRoutedRPC(serverPeerId, RunestoneGlobalPinRequestRpc, package);
@@ -572,22 +582,22 @@ internal static partial class UsefulRunestonesRuntime
             }
 
             // The routed sender is payload data. Authenticate it against the actual receiving connection.
-            ZNetPeer? peer = routedRpc.GetPeer(sender);
+            ZNetPeer? peer = GetRunestonePeer(routedRpc, sender);
             if (peer == null || !peer.IsReady() || !ReferenceEquals(peer.m_rpc, connection))
             {
                 return false;
             }
 
-            if (routedRpc.m_server)
+            if (RunestoneRpcIsServer(routedRpc))
             {
                 // Never relay client-originated responses or requests addressed to another client.
-                return method == RunestoneGlobalPinRequestRpcHash && target == routedRpc.m_id;
+                return method == RunestoneGlobalPinRequestRpcHash && target == RunestoneRpcId(routedRpc);
             }
 
             return method == RunestoneGlobalPinResponseRpcHash &&
-                   target == routedRpc.m_id &&
+                   target == RunestoneRpcId(routedRpc) &&
                    peer.m_server &&
-                   sender == routedRpc.GetServerPeerID();
+                   sender == GetRunestoneServerPeerId(routedRpc);
         }
         finally
         {
@@ -640,7 +650,8 @@ internal static partial class UsefulRunestonesRuntime
         Vector3 runestonePosition,
         string? runestoneLocationName)
     {
-        ZNetPeer? peer = ZRoutedRpc.instance?.GetPeer(sender);
+        ZRoutedRpc? rpc = ZRoutedRpc.instance;
+        ZNetPeer? peer = rpc == null ? null : GetRunestonePeer(rpc, sender);
         if (peer == null ||
             !peer.IsReady() ||
             !IsFiniteRunestoneGlobalPinVector3(peer.GetRefPos()) ||
@@ -730,7 +741,7 @@ internal static partial class UsefulRunestonesRuntime
     private static bool IsRunestoneGlobalPinServerRoutedSender(long sender)
     {
         return ZRoutedRpc.instance != null &&
-               sender == ZRoutedRpc.instance.GetServerPeerID();
+               sender == GetRunestoneServerPeerId(ZRoutedRpc.instance);
     }
 
     private static bool TryReadRunestoneGlobalPinResponse(ZPackage package, out ResolvedRunestoneGlobalPin? pin)
